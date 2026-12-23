@@ -5,7 +5,12 @@
 #include "mfilm_mem.h"
 #include "mfilm_raw.h"
 
-/* Canon CR2 reader for the size S pipeline (C99, no LibRaw, no libjpeg, no floating point).
+/* CHDK DNG files (PowerShots without Canon RAW, e.g. the SX200 IS) go through the same reader:
+ * uncompressed rows, 10 / 12 / 14 bits packed most significant bit first, as CHDK's modules/dng.c
+ * writes them. Crop, CFA, black, white balance and colour matrix all come from the DNG's own tags,
+ * so no camera table entry is needed.
+ *
+ * Canon CR2 reader for the size S pipeline (C99, no LibRaw, no libjpeg, no floating point).
  *
  * mf_cr2_probe() walks the TIFF header (IFD0, Exif IFD, Canon maker note, raw IFD #3) and the
  * lossless JPEG header with a few small reads and no heap. mf_cr2_reader_open() then decodes the
@@ -38,6 +43,7 @@ typedef struct {
     int bits;                       /* sample precision: 12 (G7 X) or 14 (G5 X) */
     int white;                      /* (1 << bits) - 1 */
     int black_default;              /* the camera's nominal black (MF_CAMERAS), else 1 << (bits - 3) */
+    int packed;                     /* 1: a CHDK DNG, uncompressed packed rows from ljpeg_off on */
     int sliced;                     /* cr2_slice[0] != 0 */
     int slices[3];                  /* cr2_slice: strips before the last, their width, the last width */
     int orientation;                /* IFD0 Orientation (v0 develops landscape only) */
@@ -51,7 +57,7 @@ typedef struct {
     int lj_psv, lj_pt;              /* predictor selection value, point transform (SOS) */
 } mf_cr2_info_t;
 
-/* Parse a CR2 header. MF_ERR_NOCR2: missing/unreadable; MF_ERR_RAW: not a CR2, sRAW/mRAW, or a
+/* Parse a CR2 or CHDK DNG header. MF_ERR_NOCR2: missing/unreadable; MF_ERR_RAW: neither, sRAW/mRAW, or a
  * layout the reader cannot stream (e.g. a sliced file with a predictor other than 1). */
 mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info);
 

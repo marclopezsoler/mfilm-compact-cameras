@@ -108,6 +108,163 @@ static mf_err_t probe_ljpeg(FILE *f, mf_cr2_info_t *info) {
     return MF_ERR_RAW;
 }
 
+/* -------------------------------------------------------------------------
+ * CHDK DNG header
+ * ------------------------------------------------------------------------- */
+
+/* sRGB (D65) -> XYZ in Q13: XYZ_RGB of tools/gen_tables.py */
+static const int32_t XYZ_RGB_Q13[3][3] = {
+    { 3379, 2929, 1478 }, { 1742, 5859, 591 }, { 158, 976, 7784 }
+};
+
+/* DNG ColorMatrix1 (XYZ -> camera, 9 SRATIONAL) -> camera RGB -> linear sRGB in Q12 and the daylight
+ * balance, as camera_entry() in tools/gen_tables.py does in floating point. Returns 0 (nothing
+ * written) when the matrix is missing or cannot be used. */
+static int dng_colour(const uint8_t *t, int32_t matrix_q12[3][3], int32_t daylight_q12[3]) {
+    int64_t v[9], max = 0;
+    for (int i = 0; i < 9; ++i) {
+        int32_t num = (int32_t)rd32(t + 8 * i), den = (int32_t)rd32(t + 8 * i + 4);
+        if (den <= 0) return 0;
+        v[i] = mf_sdiv64_32((int64_t)num * (1 << 20), (uint32_t)den);
+        int64_t a = v[i] < 0 ? -v[i] : v[i];
+        if (a > max) max = a;
+    }
+    if (max == 0) return 0;
+    /* The scale cancels out below (CHDK's ports use any denominator): bring the largest value to
+     * 14 bits, so that three products with Q13 stay in 32 */
+    int down = 0, up = 0;
+    while ((max >> down) >= 16384) ++down;
+    while (down == 0 && (max << up) < 8192) ++up;
+    int32_t m[3][3];
+    int32_t sum[3];
+    for (int i = 0; i < 3; ++i) {
+        int32_t row[3];
+        sum[i] = 0;
+        for (int j = 0; j < 3; ++j) {
+            row[j] = 0;
+            for (int k = 0; k < 3; ++k) {
+                int32_t x = (int32_t)((v[3 * i + k] * (1 << up)) >> down);
+                row[j] += x * XYZ_RGB_Q13[k][j];
+            }
+            row[j] >>= 2;
+            sum[i] += row[j];
+        }
+        if (sum[i] < 65536) return 0;               /* no response to white: not a camera matrix */
+        for (int j = 0; j < 3; ++j) {
+            int64_t q = mf_sdiv64_32((int64_t)row[j] * 16384, (uint32_t)sum[i]);
+            if (q > 65535 || q < -65535) return 0;
+            m[i][j] = (int32_t)q;                    /* Q14, each row adds up to 1 */
+        }
+    }
+    int32_t cof[3][3];                              /* adjugate, Q14 */
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            int a = (j + 1) % 3, b = (j + 2) % 3, c = (i + 1) % 3, d = (i + 2) % 3;
+            cof[i][j] = (int32_t)(((int64_t)m[a][c] * m[b][d] - (int64_t)m[a][d] * m[b][c]) >> 14);
+        }
+    int32_t det = (int32_t)(((int64_t)m[0][0] * cof[0][0] + (int64_t)m[0][1] * cof[1][0] +
+                             (int64_t)m[0][2] * cof[2][0]) >> 14);
+    if (det < 256) return 0;
+    int32_t out[3][3];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            int64_t q = mf_sdiv64_32((int64_t)cof[i][j] * 4096, (uint32_t)det);
+            if (q > 32767 || q < -32767) return 0;  /* light_px sums three of these x Q12 */
+            out[i][j] = (int32_t)q;
+        }
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) matrix_q12[i][j] = out[i][j];
+        daylight_q12[i] = (int32_t)mf_udiv64_32((uint64_t)(uint32_t)sum[1] * 4096u, (uint32_t)sum[i]);
+    }
+    return 1;
+}
+
+/* n LONG values of a tag whose data sits outside the entry */
+static int tiff_longs(FILE *f, uint32_t ifd, unsigned want, uint32_t *out, uint32_t n) {
+    uint32_t at = 0, cnt = 0;
+    uint8_t b[16];
+    if (n > 4 || !tiff_tag(f, ifd, want, &at, &cnt) || cnt != n || !read_at(f, at, b, 4u * n)) return 0;
+    for (uint32_t i = 0; i < n; ++i) out[i] = rd32(b + 4 * i);
+    return 1;
+}
+
+/* A DNG as CHDK writes it: IFD0 (model, colour) and one SubIFD with the uncompressed RAW */
+static mf_err_t probe_dng(FILE *f, uint32_t ifd0, mf_cr2_info_t *info) {
+    uint32_t sub = 0, cnt = 0, v = 0, w = 0, h = 0, bits = 0, size = 0;
+    if (!tiff_tag(f, ifd0, 0x014A, &sub, &cnt) || cnt != 1) return MF_ERR_RAW;
+    if (!tiff_tag(f, sub, 0x0103, &v, NULL) || v != 1) return MF_ERR_RAW;           /* uncompressed */
+    if (!tiff_tag(f, sub, 0x0106, &v, NULL) || v != 0x8023) return MF_ERR_RAW;      /* CFA */
+    if (!tiff_tag(f, sub, 0x0100, &w, NULL) || !tiff_tag(f, sub, 0x0101, &h, NULL) ||
+        !tiff_tag(f, sub, 0x0102, &bits, NULL) || !tiff_tag(f, sub, 0x0117, &size, NULL) ||
+        !tiff_tag(f, sub, 0x0111, &info->ljpeg_off, NULL) || info->ljpeg_off == 0) return MF_ERR_RAW;
+    if ((bits != 10 && bits != 12 && bits != 14) || w == 0 || w > (uint32_t)MF_CR2_MAX_WIDTH || h == 0 ||
+        h > (uint32_t)MF_CR2_MAX_WIDTH || (w * bits) % 8u || size < w * bits / 8u * h) return MF_ERR_RAW;
+    info->packed = 1;
+    info->raw_w = (int)w;
+    info->raw_h = (int)h;
+    info->bits = (int)bits;
+    info->ljpeg_end = info->ljpeg_off + size;
+    info->lj_psv = 1;
+
+    /* The picture: DefaultCrop inside ActiveArea (top, left, bottom, right), on whole Bayer blocks */
+    uint32_t act[4], org[2], siz[2];
+    if (!tiff_longs(f, sub, 0xC68D, act, 4) || !tiff_longs(f, sub, 0xC61F, org, 2) ||
+        !tiff_longs(f, sub, 0xC620, siz, 2)) return MF_ERR_RAW;
+    if (act[0] >= h || act[1] >= w || org[0] >= w || org[1] >= h || siz[0] > w || siz[1] > h ||
+        act[1] + org[0] + siz[0] > w || act[0] + org[1] + siz[1] > h || siz[0] < 66 || siz[1] < 66) return MF_ERR_RAW;
+    info->crop_l = (int)(act[1] + org[0]);
+    info->crop_t = (int)(act[0] + org[1]);
+    info->crop_w = (int)siz[0];
+    info->crop_h = (int)siz[1];
+    if (info->crop_l & 1) { info->crop_l++; info->crop_w--; }
+    if (info->crop_t & 1) { info->crop_t++; info->crop_h--; }
+    info->crop_w &= ~1;
+    info->crop_h &= ~1;
+
+    /* CFAPattern: four bytes, 0 = R, 1 = G, 2 = B, from the corner of the active area */
+    if (!tiff_tag(f, sub, 0x828E, &v, &cnt) || cnt != 4) return MF_ERR_RAW;
+    int cfa = -1;
+    for (int c = 0; c < 4; ++c)
+        if (v == ((uint32_t)CFA_LAYOUT[c][0][0] | ((uint32_t)CFA_LAYOUT[c][0][1] << 8) |
+                  ((uint32_t)CFA_LAYOUT[c][1][0] << 16) | ((uint32_t)CFA_LAYOUT[c][1][1] << 24))) cfa = c;
+    if (cfa < 0) return MF_ERR_RAW;
+    info->cfa = cfa_shift((mf_cfa_t)cfa, (info->crop_t - (int)act[0]) & 1, (info->crop_l - (int)act[1]) & 1);
+
+    /* Black and white: CHDK's numbers; the masked columns refine the black as for a CR2 */
+    const int full = (1 << info->bits) - 1;
+    info->white = tiff_tag(f, sub, 0xC61D, &v, NULL) && v > 0 && v <= (uint32_t)full ? (int)v : full;
+    info->black_default = tiff_tag(f, sub, 0xC61A, &v, NULL) && v < (uint32_t)info->white / 2u
+                              ? (int)v : (1 << (info->bits - 5)) - 1;
+    info->ob_l = 4;
+    info->ob_r = (int)act[1] / 2;
+    if (info->ob_r - info->ob_l < 8 || info->crop_l < (int)act[1]) info->ob_r = info->ob_l;
+
+    /* Colour */
+    uint8_t t[72];
+    int32_t mat[3][3], day[3];
+    info->wb_q12[0] = 8192; info->wb_q12[1] = 4096; info->wb_q12[2] = 6144;
+    if (tiff_tag(f, ifd0, 0xC621, &v, &cnt) && cnt == 9 && read_at(f, v, t, 72) && dng_colour(t, mat, day)) {
+        info->known_camera = 1;
+        for (int i = 0; i < 3; ++i) {
+            info->wb_q12[i] = day[i];
+            for (int j = 0; j < 3; ++j) info->matrix_q12[i][j] = mat[i][j];
+        }
+    } else {
+        for (int i = 0; i < 3; ++i) info->matrix_q12[i][i] = 4096;
+    }
+    /* AsShotNeutral is 1 / gain; CHDK writes 1000 / Canon's own multiplier for each channel */
+    if (tiff_tag(f, ifd0, 0xC628, &v, &cnt) && cnt == 3 && read_at(f, v, t, 24)) {
+        uint32_t num = rd32(t), g[3];
+        for (int i = 0; i < 3; ++i) g[i] = rd32(t + 8 * i) == num && num ? rd32(t + 8 * i + 4) : 0u;
+        if (g[1] >= 64u && g[1] <= 65535u && g[0] >= g[1] / 4u && g[0] <= g[1] * 8u && g[2] >= g[1] / 4u &&
+            g[2] <= g[1] * 8u) {
+            info->wb_from_camera = 1;
+            for (int i = 0; i < 3; ++i) info->wb_q12[i] = (int)mf_udiv64_32((uint64_t)g[i] * 4096u + g[1] / 2u, g[1]);
+        }
+    }
+    return MF_ERR_NONE;
+}
+
 mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     if (!info) return MF_ERR_RAW;
     memset(info, 0, sizeof(*info));
@@ -119,7 +276,9 @@ mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     uint8_t h[16];
     uint32_t v = 0, cnt = 0;
     if (!read_at(f, 0, h, sizeof(h))) goto done;
-    if (h[0] != 'I' || h[1] != 'I' || h[2] != 42 || h[3] != 0 || h[8] != 'C' || h[9] != 'R') goto done;
+    if (h[0] != 'I' || h[1] != 'I' || h[2] != 42 || h[3] != 0) goto done;
+    const int is_cr2 = h[8] == 'C' && h[9] == 'R';
+    if (!is_cr2 && !tiff_tag(f, rd32(h + 4), 0xC612, &v, NULL)) goto done;      /* DNGVersion */
     uint32_t ifd0 = rd32(h + 4), raw_ifd = rd32(h + 12);
 
     /* Model (IFD0 0x0110) */
@@ -133,6 +292,11 @@ mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
         }
     }
     info->orientation = tiff_tag(f, ifd0, 0x0112, &v, NULL) ? (int)v : 1;
+
+    if (!is_cr2) {
+        err = probe_dng(f, ifd0, info);
+        goto done;
+    }
 
     /* Canon maker note: SensorInfo (0x00E0) and ColorData (0x4001) */
     uint32_t exif = 0, mn = 0, si = 0, cd = 0, si_cnt = 0, cd_cnt = 0;
@@ -310,6 +474,7 @@ struct mf_cr2_reader {
     /* sensor rows */
     uint16_t *raw_row;
     int raw_y;                              /* row now in raw_row (-1: none yet) */
+    int pk_have, pk_next;                   /* DNG: rows in io, and the next one to unpack */
     int pass;
     /* black level from the masked columns */
     uint64_t ob_sum, top_sum;
@@ -437,6 +602,7 @@ static void cursor_save(const cursor_t *k, cursor_t *at) {
 static void reset_stream(mf_cr2_reader_t *r) {
     r->failed = 0;
     r->raw_y = -1;
+    r->pk_have = r->pk_next = 0;
     cursor_restore(&r->cur[0], &r->start[0]);
     if (r->starts_known)
         for (int s = 1; s < r->ncur; ++s) cursor_restore(&r->cur[s], &r->start[s]);
@@ -514,9 +680,43 @@ static int find_strip_starts(mf_cr2_reader_t *r) {
     return 1;
 }
 
+/* DNG: the next row, bits packed most significant first. The file is read as many whole rows at a
+ * time as the 32 KB buffer holds. */
+static int unpack_raw_row(mf_cr2_reader_t *r) {
+    const int bits = r->info.bits, w = r->info.raw_w;
+    const size_t rowb = (size_t)w * (size_t)bits / 8u;
+    if (r->pk_next >= r->pk_have) {
+        int want = (int)(CR2_IO_SIZE / rowb), left = r->info.raw_h - (r->raw_y + 1);
+        if (want > left) want = left;
+        if (want < 1) return 0;
+        if (r->raw_y < 0 && fseek(r->fp, (long)r->info.ljpeg_off, SEEK_SET) != 0) return 0;
+        if (fread(r->io, 1, (size_t)want * rowb, r->fp) != (size_t)want * rowb) return 0;
+        r->pk_have = want;
+        r->pk_next = 0;
+    }
+    const uint8_t *p = r->io + (size_t)r->pk_next++ * rowb;
+    uint16_t *o = r->raw_row;
+    if (bits == 12) {
+        for (const uint8_t *end = p + rowb; p + 3 <= end; p += 3) {
+            *o++ = (uint16_t)((p[0] << 4) | (p[1] >> 4));
+            *o++ = (uint16_t)(((p[1] & 15) << 8) | p[2]);
+        }
+        return 1;
+    }
+    uint32_t acc = 0;
+    int n = 0;
+    for (int x = 0; x < w; ++x) {
+        while (n < bits) { acc = (acc << 8) | *p++; n += 8; }
+        n -= bits;
+        *o++ = (uint16_t)((acc >> n) & ((1u << bits) - 1u));
+    }
+    return 1;
+}
+
 /* Decode the next sensor row into raw_row: unsliced, the stream in order; sliced, one strip row
  * from each cursor, side by side */
 static int decode_raw_row(mf_cr2_reader_t *r) {
+    if (r->info.packed) return unpack_raw_row(r);
     if (r->ncur == 1) return decode_run(r, &r->cur[0], r->raw_row, r->info.raw_w);
     if (!r->starts_known && !find_strip_starts(r)) return 0;
     const int sw = r->info.slices[1];
@@ -614,6 +814,13 @@ mf_err_t mf_cr2_reader_open(mf_cr2_reader_t **out, const char *path, const mf_cr
     err = MF_ERR_NOCR2;
     r->fp = fopen(path, "rb");
     if (!r->fp) goto fail;
+
+    if (info->packed) {
+        reset_stream(r);
+        r->pass = 1;
+        *out = r;
+        return MF_ERR_NONE;
+    }
 
     /* Parse the header again, this time keeping the Huffman tables */
     err = MF_ERR_RAW;

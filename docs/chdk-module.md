@@ -14,6 +14,8 @@
 - **Screens:** all ten cameras draw in CHDK's 360 x 240 space; CHDK scales it to the real screen (960 x 270 with aspect correction on DIGIC 4/5). Colours come from CHDK's `chdk_colors[]` slots, so the same code draws on the 8-bit palette screens of DIGIC 4/5 and the RGBA screens of DIGIC 6/7.
 - **G7 X Mark II:** CHDK's port for it is not a stable release (CHDK's `camera_list.csv`: 101a, 101b, 110b BETA, 120a ALPHA; 101b runs the 101a build). Read its forum thread before putting it on a camera. Its port notes say creating or deleting non-Canon files in the `A/DCIM` image folders may crash the camera, so the `d7` build keeps roll logs in `A/MFILM/ROLLS` and the probe never writes its test roll there. CHDK's ALT button on this camera defaults to the **Wi-Fi** button (Playback or Video can be chosen in the CHDK menu). Camera test plan: [G7XMARKII-TEST.md](G7XMARKII-TEST.md).
 
+- **CHDK DNG (cameras without Canon RAW, e.g. SX200 IS):** the reader also takes the uncompressed 10 / 12 / 14-bit DNG files CHDK writes (`probe_dng` and `unpack_raw_row` in `src/mfilm_cr2.c`). Crop, CFA, black, white balance and colour matrix come from the DNG's tags, so no `MF_CAMERAS` entry is needed. `d45` is the build for DIGIC 4 cameras. Frame counting takes `.DNG` as well as `.CR2`; a shot saved as both is one frame. CHDK must save RAW in the picture folder (`withJPG` or `A/DCIM`, not `A/RAW`). Developed on a PC from real files of the SX20 IS, SX10 IS, D10, A540, G1 X and SX50 HS; not yet run on a camera.
+
 ## 1. Build
 
 ```bash
@@ -105,7 +107,7 @@ A CHDK module only runs while it is open in `ALT` mode, so it cannot count frame
 
 1. **Load film** writes `# shots after <FOLDER>/<FILE>` under the roll header: the newest picture in the highest-numbered `DCIM` folder at that moment (`<FOLDER>/-` when that folder is empty, `none` when there is no `DCIM` folder). Darkrooms skips `#` lines.
 2. **Each time M-Film opens** (not when it comes back to a running develop), `sync_roll` takes the roll in the camera. When its header has the marker and the roll is not full, every `.CR2` in the `DCIM` folders whose number is above the marker's (folder number × 10000 + file number) and that is not in the roll yet is added, oldest first, up to the roll's exposures (at most 40 per open). The frame time is the file's modification time (`stat` → `localtime`). One `SYNC` line goes to `MFILM.LOG`.
-3. Only `.CR2` counts. JPEG-only pictures and CHDK DNG files do not. A roll written by an older build (no marker) is never synced. Changing or formatting the card during a roll breaks the count, because file numbers start again.
+3. Only `.CR2` and CHDK `.DNG` count. JPEG-only pictures do not. A roll written by an older build (no marker) is never synced. Changing or formatting the card during a roll breaks the count, because file numbers start again.
 
 `src/mfilm_roll.c` holds the marker and ordering logic (`mf_dcim_key`, `mf_roll_sync_*`) and the C tests cover it, including a three-shot roll filled over two opens; `chdk/mfilm_mod.c` only walks the folders and appends.
 

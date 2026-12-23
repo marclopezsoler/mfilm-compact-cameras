@@ -279,6 +279,18 @@ static int ci_eq(const char *a, const char *b) {
     return *a == *b;
 }
 
+static int is_dng(const char *file) {
+    return ci_eq(file + 8, ".DNG");
+}
+
+/* The same picture: the same name, or the same number when one of them is CHDK's DNG, which can sit
+ * next to Canon's CR2 under another prefix ("CRW_0123.DNG", "IMG_0123.CR2") */
+static int same_shot(const char *a, const char *b) {
+    if (ci_eq(a, b)) return 1;
+    if (file_num(a) < 0 || file_num(b) < 0) return 0;
+    return (is_dng(a) || is_dng(b)) && file_num(a) == file_num(b);
+}
+
 void mf_roll_sync_init(mf_roll_sync_t *s, int start_key, int room) {
     if (!s) return;
     memset(s, 0, sizeof(*s));
@@ -300,12 +312,17 @@ int mf_roll_sync_folder_ok(const mf_roll_sync_t *s, const char *folder) {
 int mf_roll_sync_offer(mf_roll_sync_t *s, const char *folder, const char *file) {
     if (!s || s->room <= 0 || file_num(file) < 0) return 0;     /* also keeps file + 8 in bounds */
     int key = mf_dcim_key(folder, file);
-    if (key < 0 || key <= s->start_key || !ci_eq(file + 8, ".CR2")) return 0;
+    if (key < 0 || key <= s->start_key || !(ci_eq(file + 8, ".CR2") || is_dng(file))) return 0;
     for (int i = 0; i < s->known_n; ++i)
-        if (ci_eq(file, s->known[i]) && (s->known_dir[i] < 0 || s->known_dir[i] == key / 10000)) return 0;
+        if (same_shot(file, s->known[i]) && (s->known_dir[i] < 0 || s->known_dir[i] == key / 10000)) return 0;
     int at = s->n;                      /* insertion point, oldest first */
     for (int i = 0; i < s->n; ++i) {
-        if (s->items[i].key == key) return 0;
+        if (s->items[i].key == key) {
+            /* one shot saved twice: the frame is Canon's CR2 */
+            if (is_dng(s->items[i].file) && !is_dng(file))
+                mf_snprintf(s->items[i].file, sizeof(s->items[i].file), "%s", file);
+            return 0;
+        }
         if (s->items[i].key > key && at == s->n) at = i;
     }
     if (at >= s->room) return 0;        /* newer than every frame that still fits */

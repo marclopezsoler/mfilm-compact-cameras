@@ -105,7 +105,7 @@ void mf_roll_sync_known(mf_roll_sync_t *s, const char *folder, const char *file)
 /* 1 when folder can hold pictures newer than the marker (skip the others without reading them) */
 int mf_roll_sync_folder_ok(const mf_roll_sync_t *s, const char *folder);
 
-/* Offer one file of an image folder. Only CR2 files newer than the marker and not yet logged are
+/* Offer one file of an image folder. Only CR2 and CHDK DNG files newer than the marker and not yet logged are
  * taken; when there are more than room, the oldest room ones are kept (the roll fills in order).
  * Returns 1 when the file is now in the list. */
 int mf_roll_sync_offer(mf_roll_sync_t *s, const char *folder, const char *file);

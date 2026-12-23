@@ -799,8 +799,8 @@ static void test_menu_darkroom_screens(void) {
     CHECK(row_is(0, " M-FILM | ERROR                     E-NOCR2"));
     CHECK(row_is(2, "  RAW file not found"));
     CHECK(row_is(4, "  IMG_0104.CR2 is not on the card."));
-    CHECK(row_is(7, "  Set image quality to RAW or RAW+JPEG"));
-    CHECK(row_is(8, "  before shooting."));
+    CHECK(row_is(7, "  Shoot RAW: Canon RAW quality, or CHDK"));
+    CHECK(row_is(8, "  RAW with DNG format."));
     CHECK(row_is(14, " [SET] OK"));
     CHECK(row_bg_all(0, MF_COL_ERROR));
     mf_menu_key(&st, MF_KEY_MENU);
@@ -2806,6 +2806,261 @@ static void test_roll_sync_counts_new_frames(void) {
     remove(path);
 }
 
+/* -------------------------------------------------------------------------
+ * CHDK DNG (cameras without Canon RAW, e.g. PowerShot SX200 IS)
+ * ------------------------------------------------------------------------- */
+
+typedef struct {
+    const char *model;
+    int raw_w, raw_h, bits;
+    int act_t, act_l, act_b, act_r;         /* ActiveArea */
+    int org_x, org_y, crop_w, crop_h;       /* DefaultCropOrigin (in the active area) and size */
+    uint32_t cfa;                           /* CFAPattern bytes, little-endian, as CHDK's cfa_pattern */
+    int matrix[9], matrix_den;              /* ColorMatrix1 */
+    uint32_t neutral[6];                    /* AsShotNeutral */
+    int ob_black, smooth, compression;
+    long truncate;
+} synth_dng_t;
+
+static int dng_sample(const synth_dng_t *d, int y, int x) {
+    int black = 127, white = (1 << d->bits) - 1;
+    if (x < d->act_l || y < d->act_t) return d->ob_black ? d->ob_black : black;
+    if (d->smooth) return black + (100 + (500 * x) / d->raw_w) * (white - black) / 1000;
+    unsigned h = (unsigned)(x * 7 + y * 131) ^ (unsigned)((x & 255) * (y & 255) * 53);
+    return (int)(h % (unsigned)(white + 1));
+}
+
+/* Same IFD layout as CHDK modules/dng.c: IFD0 (thumbnail, camera, colour) -> SubIFD (the RAW) */
+static void write_synth_dng(const char *path, const synth_dng_t *d) {
+    buf_t b = { NULL, 0, 0 };
+    const uint32_t len = (uint32_t)strlen(d->model) + 1;
+    const uint32_t ifd0 = 8, sub = ifd0 + 2 + 12 * 6 + 4, extra = sub + 2 + 12 * 13 + 4;
+    const uint32_t mat = extra, neu = mat + 72, org = neu + 24, siz = org + 8, act = siz + 8, mod = act + 16;
+    const uint32_t raw = (mod + len + 511u) & ~511u;
+    const uint32_t rowb = (uint32_t)(d->raw_w * d->bits / 8);
+    b_put(&b, "II*\0", 4); b_u32(&b, ifd0);
+    b_u16(&b, 6);
+    b_entry(&b, 0x0110, 2, len, mod);
+    b_entry(&b, 0x0112, 3, 1, 1);
+    b_entry(&b, 0x014A, 4, 1, sub);
+    b_entry(&b, 0xC612, 1, 4, 0x00000301);
+    b_entry(&b, 0xC621, 10, 9, mat);
+    b_entry(&b, 0xC628, 5, 3, neu);
+    b_u32(&b, 0);
+    CHECK(b.n == sub);
+    b_u16(&b, 13);
+    b_entry(&b, 0x0100, 4, 1, (uint32_t)d->raw_w);
+    b_entry(&b, 0x0101, 4, 1, (uint32_t)d->raw_h);
+    b_entry(&b, 0x0102, 3, 1, (uint32_t)d->bits);
+    b_entry(&b, 0x0103, 3, 1, (uint32_t)d->compression);
+    b_entry(&b, 0x0106, 3, 1, 0x8023);
+    b_entry(&b, 0x0111, 4, 1, raw);
+    b_entry(&b, 0x0117, 4, 1, rowb * (uint32_t)d->raw_h);
+    b_entry(&b, 0x828E, 1, 4, d->cfa);
+    b_entry(&b, 0xC61A, 4, 1, 127);
+    b_entry(&b, 0xC61D, 4, 1, (1u << d->bits) - 1u);
+    b_entry(&b, 0xC61F, 4, 2, org);
+    b_entry(&b, 0xC620, 4, 2, siz);
+    b_entry(&b, 0xC68D, 4, 4, act);
+    b_u32(&b, 0);
+    CHECK(b.n == extra);
+    for (int i = 0; i < 9; ++i) { b_u32(&b, (uint32_t)d->matrix[i]); b_u32(&b, (uint32_t)d->matrix_den); }
+    for (int i = 0; i < 6; ++i) b_u32(&b, d->neutral[i]);
+    b_u32(&b, (uint32_t)d->org_x); b_u32(&b, (uint32_t)d->org_y);
+    b_u32(&b, (uint32_t)d->crop_w); b_u32(&b, (uint32_t)d->crop_h);
+    b_u32(&b, (uint32_t)d->act_t); b_u32(&b, (uint32_t)d->act_l);
+    b_u32(&b, (uint32_t)d->act_b); b_u32(&b, (uint32_t)d->act_r);
+    b_put(&b, d->model, len);
+    while (b.n < raw) b_u8(&b, 0);
+    for (int y = 0; y < d->raw_h; ++y) {
+        uint32_t acc = 0;
+        int n = 0;
+        for (int x = 0; x < d->raw_w; ++x) {        /* most significant bit first */
+            acc = (acc << d->bits) | (uint32_t)dng_sample(d, y, x);
+            n += d->bits;
+            while (n >= 8) { n -= 8; b_u8(&b, (acc >> n) & 255u); }
+        }
+    }
+    FILE *f = fopen(path, "wb");
+    CHECK(f != NULL);
+    size_t n = b.n - (size_t)d->truncate;
+    CHECK(fwrite(b.p, 1, n, f) == n);
+    fclose(f);
+    free(b.p);
+}
+
+/* The SX200 IS as CHDK's port describes it (platform/sx200is/platform_camera.h) */
+static synth_dng_t sx200_dng(void) {
+    static const int m[9] = { 14134, -5576, -1527, -1991, 10719, 1273, -1158, 1929, 3581 };
+    synth_dng_t d;
+    memset(&d, 0, sizeof(d));
+    d.model = "Canon PowerShot SX200 IS";
+    d.raw_w = 4080; d.raw_h = 3048; d.bits = 12; d.compression = 1;
+    d.act_t = 14; d.act_l = 52; d.act_b = 3014; d.act_r = 4052;
+    d.crop_w = 4000; d.crop_h = 3000;
+    d.cfa = 0x02010100;
+    memcpy(d.matrix, m, sizeof(m));
+    d.matrix_den = 1000000;
+    d.neutral[0] = 1000; d.neutral[1] = 1900;       /* R = wb[1], G = wb[0], B = wb[2] of CHDK */
+    d.neutral[2] = 1000; d.neutral[3] = 1024;
+    d.neutral[4] = 1000; d.neutral[5] = 1600;
+    return d;
+}
+
+static void test_dng_header_colour_and_layout(void) {
+    MKDIR("tests/out");
+    const char *path = "tests/out/synth_h.DNG";
+    synth_dng_t d = sx200_dng();
+    mf_cr2_info_t in;
+    write_synth_dng(path, &d);
+    CHECK(mf_cr2_probe(path, &in) == MF_ERR_NONE);
+    CHECK(strcmp(in.model, "Canon PowerShot SX200 IS") == 0 && in.known_camera == 1 && in.packed == 1);
+    CHECK(in.raw_w == 4080 && in.raw_h == 3048 && in.bits == 12 && in.white == 4095 && in.black_default == 127);
+    CHECK(in.crop_l == 52 && in.crop_t == 14 && in.crop_w == 4000 && in.crop_h == 3000 && in.cfa == MF_CFA_RGGB);
+    CHECK(in.wb_from_camera == 1 && in.wb_q12[0] == 7600 && in.wb_q12[1] == 4096 && in.wb_q12[2] == 6400);
+    for (int r = 0; r < 3; ++r) {       /* white stays white: every row of the matrix adds up to 1 */
+        int s = in.matrix_q12[r][0] + in.matrix_q12[r][1] + in.matrix_q12[r][2];
+        CHECK(s >= 4092 && s <= 4100);
+    }
+
+    /* The integer matrix is the one tools/gen_tables.py makes in floating point (G12: same numbers
+     * read from a DNG and from the CR2 camera table), whatever the denominator */
+    static const int g12[9] = { 13244, -5501, -1248, -1508, 9858, 1935, -270, 1083, 4366 };
+    synth_cr2_t c = small_cr2(2, 1, 1, 12);
+    c.model = "Canon PowerShot G12";
+    mf_cr2_info_t ref;
+    write_synth_cr2("tests/out/synth_h.CR2", &c);
+    CHECK(mf_cr2_probe("tests/out/synth_h.CR2", &ref) == MF_ERR_NONE && ref.known_camera == 1 && ref.packed == 0);
+    memcpy(d.matrix, g12, sizeof(g12));
+    d.raw_w = 160; d.raw_h = 100; d.act_t = 2; d.act_l = 40; d.act_b = 98; d.act_r = 152; d.crop_w = 112; d.crop_h = 96;
+    for (int den = 10000; den <= 1000000; den *= 100) {
+        d.matrix_den = den;
+        write_synth_dng(path, &d);
+        CHECK(mf_cr2_probe(path, &in) == MF_ERR_NONE && in.known_camera == 1);
+        for (int i = 0; i < 9; ++i) CHECK(abs(in.matrix_q12[i / 3][i % 3] - ref.matrix_q12[i / 3][i % 3]) <= 4);
+    }
+
+    /* The CFA is given at the active area; an odd crop is moved to a whole Bayer block */
+    d.cfa = 0x01000201;                             /* G B / R G */
+    write_synth_dng(path, &d);
+    CHECK(mf_cr2_probe(path, &in) == MF_ERR_NONE && in.cfa == MF_CFA_GBRG);
+    d.act_t = 3;
+    d.crop_h = 94;
+    write_synth_dng(path, &d);
+    CHECK(mf_cr2_probe(path, &in) == MF_ERR_NONE && in.crop_t == 4 && in.crop_h == 92 && in.cfa == MF_CFA_RGGB);
+
+    /* No usable matrix: develops, but is reported as an unknown camera */
+    memset(d.matrix, 0, sizeof(d.matrix));
+    write_synth_dng(path, &d);
+    CHECK(mf_cr2_probe(path, &in) == MF_ERR_NONE && in.known_camera == 0 && in.matrix_q12[0][0] == 4096);
+
+    /* Refused: compressed, a crop outside the sensor, bad CFA, zero denominator is only unknown colour */
+    d = sx200_dng();
+    d.raw_w = 160; d.raw_h = 100; d.act_t = 2; d.act_l = 40; d.act_b = 98; d.act_r = 152; d.crop_w = 112; d.crop_h = 96;
+    synth_dng_t x = d;
+    x.compression = 7;
+    write_synth_dng(path, &x);
+    CHECK(mf_cr2_probe(path, &in) == MF_ERR_RAW);
+    x = d; x.crop_w = 400;
+    write_synth_dng(path, &x);
+    CHECK(mf_cr2_probe(path, &in) == MF_ERR_RAW);
+    x = d; x.org_x = 0x7FFFFFFF;
+    write_synth_dng(path, &x);
+    CHECK(mf_cr2_probe(path, &in) == MF_ERR_RAW);
+    x = d; x.cfa = 0x05050505;
+    write_synth_dng(path, &x);
+    CHECK(mf_cr2_probe(path, &in) == MF_ERR_RAW);
+    x = d; x.matrix_den = 0;
+    write_synth_dng(path, &x);
+    CHECK(mf_cr2_probe(path, &in) == MF_ERR_NONE && in.known_camera == 0);
+    remove(path);
+    remove("tests/out/synth_h.CR2");
+}
+
+static void test_dng_rows_bit_exact(void) {
+    MKDIR("tests/out");
+    const char *path = "tests/out/synth_r.DNG";
+    static uint16_t row[160];
+    for (int bits = 10; bits <= 14; bits += 2) {
+        synth_dng_t d = sx200_dng();
+        d.bits = bits;
+        d.raw_w = 160; d.raw_h = 100; d.act_t = 2; d.act_l = 40; d.act_b = 98; d.act_r = 152;
+        d.crop_w = 112; d.crop_h = 96;
+        write_synth_dng(path, &d);
+        mf_cr2_info_t in;
+        mf_cr2_reader_t *r = NULL;
+        mf_raw_source_t src;
+        mf_mem_tracker_t tr;
+        mf_mem_init(&tr, 0);
+        CHECK(mf_cr2_probe(path, &in) == MF_ERR_NONE);
+        CHECK(mf_cr2_reader_open(&r, path, &in, &tr) == MF_ERR_NONE);
+        mf_cr2_bind_source(&src, r, &in);
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int y = 0; y < in.crop_h; y += 1 + pass) {       /* second pass skips rows */
+                CHECK(src.read_row(src.ctx, y, row));
+                for (int x = 0; x < in.crop_w; ++x) CHECK(row[x] == dng_sample(&d, y + in.crop_t, x + in.crop_l));
+            }
+            CHECK(src.rewind(src.ctx));
+        }
+        mf_cr2_reader_close(r, &tr);
+        CHECK(LEAK_FREE(tr));
+    }
+    remove(path);
+}
+
+static void test_dng_develop_sx200(void) {
+    MKDIR("tests/out");
+    const char *path = "tests/out/CRW_0001.DNG", *out = "tests/out/MF_SX200.JPG";
+    synth_dng_t d = sx200_dng();
+    d.smooth = 1;
+    d.ob_black = 130;
+    write_synth_dng(path, &d);
+    mf_mem_tracker_t tr;
+    mf_dev_request_t req;
+    mf_mem_init(&tr, 534u * 1024u);
+    request_defaults(&req, path, out, NULL);
+    mf_dev_result_t r = mf_dev_s_run(&req, &tr);
+    if (r.err != MF_ERR_NONE) fprintf(stderr, "  DNG develop: %s\n", mf_err_code(r.err));
+    CHECK(r.err == MF_ERR_NONE && r.mode_used == MF_DEV_MODE_B_STREAMING_S && is_jpeg(out) && LEAK_FREE(tr));
+    CHECK(r.unknown_camera == 0 && r.black_q4 == 130 * 16);
+    printf("  [INFO] SX200 IS DNG (4080x3048) -> S: peak RAM %zu B (%zu KB), mean RGB %d %d %d\n", tr.peak_bytes,
+           tr.peak_bytes / 1024u, r.mean_rgb[0], r.mean_rgb[1], r.mean_rgb[2]);
+    /* Mode C fits its 300 KB too */
+    mf_mem_init(&tr, 300u * 1024u);
+    req.free_ram_bytes = req.sys_free_bytes = 900u * 1024u;
+    req.max_block_bytes = 120u * 1024u;
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && r.mode_used == MF_DEV_MODE_C_FALLBACK_S_LITE && LEAK_FREE(tr));
+    /* A file cut short (card full) is E-RAW, and no print is left */
+    remove(out);
+    d.truncate = 6120L * 400;
+    write_synth_dng(path, &d);
+    mf_mem_init(&tr, 534u * 1024u);
+    request_defaults(&req, path, out, NULL);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_RAW && !file_exists(out) && LEAK_FREE(tr));
+    remove(path);
+}
+
+static void test_roll_sync_dng(void) {
+    mf_roll_sync_t s;
+    mf_roll_sync_init(&s, 1000010, 36);
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "CRW_0010.DNG") == 0);     /* the marker's own picture */
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "CRW_0011.DNG") == 1);
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "crw_0011.dng") == 0);
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0011.JPG") == 0);
+    CHECK(s.n == 1 && strcmp(s.items[0].file, "CRW_0011.DNG") == 0);
+    /* One shot saved as both CR2 and DNG is one frame, the CR2, in either directory order */
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0011.CR2") == 0);
+    CHECK(s.n == 1 && strcmp(s.items[0].file, "IMG_0011.CR2") == 0);
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0012.CR2") == 1 && mf_roll_sync_offer(&s, "100CANON", "CRW_0012.DNG") == 0);
+    CHECK(s.n == 2 && strcmp(s.items[1].file, "IMG_0012.CR2") == 0);
+    /* ... also when the CR2 is already in the log */
+    mf_roll_sync_init(&s, 1000010, 36);
+    mf_roll_sync_known(&s, "100CANON", "IMG_0011.CR2");
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "CRW_0011.DNG") == 0 && s.n == 0);
+}
+
 int main(void) {
     RUN_TEST(test_ram_mode_selection);
     RUN_TEST(test_menu_home_order);
@@ -2841,6 +3096,10 @@ int main(void) {
     RUN_TEST(test_jpeg_encoder_output_and_vignette);
     RUN_TEST(test_roll_log_writer_and_o_excl_protection);
     RUN_TEST(test_roll_sync_counts_new_frames);
+    RUN_TEST(test_dng_header_colour_and_layout);
+    RUN_TEST(test_dng_rows_bit_exact);
+    RUN_TEST(test_dng_develop_sx200);
+    RUN_TEST(test_roll_sync_dng);
     printf("ALL %d C CORE TESTS PASSED\n", g_pass);
     return 0;
 }
