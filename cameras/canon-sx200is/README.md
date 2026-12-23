@@ -55,11 +55,11 @@ Despite its name, this only loads CHDK into RAM. Repeat it each time the camera 
 
 ## Build the module
 
-Needs `arm-none-eabi-gcc` 9 to 11 with newlib, `gcc`, Python 3 and a CHDK 1.7.0 source tree. On Ubuntu 22.04:
+Run from the top folder of this repository. Needs `arm-none-eabi-gcc` 9 to 11 with newlib, `gcc`, Python 3 and a CHDK 1.7.0 source tree. On Ubuntu 22.04:
 
 ```bash
 sudo apt install gcc libc6-dev gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi python3 git
 CHDK_SRC=/path/to/chdk bash chdk/build_flt.sh build/chdk d45
 ```
 
-`d45` is the build for DIGIC 4 and 5 cameras. See [chdk-module.md](chdk-module.md) for details.
+`d45` is the build for DIGIC 4 and 5 cameras. See [chdk-module.md](../../docs/chdk-module.md) for details.

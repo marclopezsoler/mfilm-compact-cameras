@@ -1,11 +1,13 @@
 > [!IMPORTANT]
-> **Unofficial fork for the Canon PowerShot SX200 IS.** It adds support for CHDK `.DNG` files, so M-Film can
-> work on PowerShots that have no Canon RAW. Tested on a PC only, **not yet run on an SX200 IS**.
-> Start here: **[M-Film on the SX200 IS](docs/SX200IS.md)**.
+> **Unofficial M-Film fork for more compact cameras.** Each model has its own folder in **[cameras/](cameras/)**:
+>
+> - [Canon PowerShot SX200 IS](cameras/canon-sx200is/): test build, checked on a PC only, **not yet run on the camera**
+> - [Canon PowerShot SX70 HS](cameras/canon-sx70hs/): not started
+> - [Nikon Coolpix P510](cameras/nikon-p510/): not started
 >
 > M-Film is made by [HNGSeries](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK), who are not
-> involved in this fork: please report SX200 IS problems here, not to them. The rest of this page is their
-> original README, and its download links are for the original release, without DNG support.
+> involved in this fork: please report problems with these cameras here, not to them. The rest of this page is
+> their original README, and its download links are for the original release, without this fork's changes.
 
 <div align="center">
 
