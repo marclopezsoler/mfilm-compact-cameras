@@ -1,6 +1,9 @@
 #include "mfilm_cr2.h"
 
 #include "mfilm_div.h"
+#ifdef MF_WITH_CR3
+#include "mfilm_cr3.h"
+#endif
 #include "mfilm_tables.h"
 
 #include <stdio.h>
@@ -265,6 +268,55 @@ static mf_err_t probe_dng(FILE *f, uint32_t ifd0, mf_cr2_info_t *info) {
     return MF_ERR_NONE;
 }
 
+/* Colour from the camera's own table entry, or identity for a camera not in it (NULL) */
+static const mf_camera_color_t *camera_colour(mf_cr2_info_t *info) {
+    const mf_camera_color_t *cam = NULL;
+    for (int i = 0; i < MF_CAMERA_COUNT; ++i) {
+        if (strcmp(info->model, MF_CAMERAS[i].model) == 0) cam = &MF_CAMERAS[i];
+    }
+    mf_cfa_t origin = MF_CFA_RGGB;
+    if (cam) {
+        info->known_camera = 1;
+        origin = (mf_cfa_t)cam->cfa_at_origin;
+        /* nominal black at the file's precision: ~128 on the 12-bit DIGIC 4 / 5 PowerShots, 512 on
+         * the 12-bit G7 X, 2048 / 512 on the 14-bit G5 X / G1 X */
+        info->black_default = cam->black_bits <= info->bits ? cam->black << (info->bits - cam->black_bits)
+                                                             : cam->black >> (cam->black_bits - info->bits);
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c) info->matrix_q12[r][c] = cam->rgb_cam_q12[r][c];
+    } else {
+        for (int r = 0; r < 3; ++r) info->matrix_q12[r][r] = 4096;
+    }
+    info->cfa = cfa_shift(origin, info->crop_t & 1, info->crop_l & 1);
+    return cam;
+}
+
+/* What follows from the crop and the precision: whole Bayer blocks, masked columns, white, black */
+static int settle_layout(mf_cr2_info_t *info) {
+    if (info->crop_l & 1) { info->crop_l++; info->crop_w--; }
+    if (info->crop_t & 1) { info->crop_t++; info->crop_h--; }
+    info->crop_w &= ~1;
+    info->crop_h &= ~1;
+    if (info->crop_w < 64 || info->crop_h < 64) return 0;
+
+    /* Masked columns left of the picture, well clear of it */
+    info->ob_l = 4;
+    info->ob_r = info->crop_l / 2;
+    if (info->ob_r - info->ob_l < 8) info->ob_r = info->ob_l;     /* none: the default black is used */
+
+    info->white = (1 << info->bits) - 1;
+    info->black_default = 1 << (info->bits - 3);
+    return 1;
+}
+
+static void default_wb(mf_cr2_info_t *info, const mf_camera_color_t *cam) {
+    if (cam) {
+        for (int c = 0; c < 3; ++c) info->wb_q12[c] = cam->daylight_q12[c];
+    } else {
+        info->wb_q12[0] = 8192; info->wb_q12[1] = 4096; info->wb_q12[2] = 6144;
+    }
+}
+
 mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     if (!info) return MF_ERR_RAW;
     memset(info, 0, sizeof(*info));
@@ -276,6 +328,17 @@ mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     uint8_t h[16];
     uint32_t v = 0, cnt = 0;
     if (!read_at(f, 0, h, sizeof(h))) goto done;
+#ifdef MF_WITH_CR3
+    if (memcmp(h + 4, "ftypcrx ", 8) == 0) {
+        err = mf_cr3_probe(f, info);
+        if (err == MF_ERR_NONE && !settle_layout(info)) err = MF_ERR_RAW;
+        if (err == MF_ERR_NONE) {
+            const mf_camera_color_t *known = camera_colour(info);
+            if (!info->wb_from_camera) default_wb(info, known);
+        }
+        goto done;
+    }
+#endif
     if (h[0] != 'I' || h[1] != 'I' || h[2] != 42 || h[3] != 0) goto done;
     const int is_cr2 = h[8] == 'C' && h[9] == 'R';
     if (!is_cr2 && !tiff_tag(f, rd32(h + 4), 0xC612, &v, NULL)) goto done;      /* DNGVersion */
@@ -375,49 +438,18 @@ mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     info->crop_t = crop_t;
     info->crop_w = crop_r - crop_l + 1;
     info->crop_h = crop_b - crop_t + 1;
-    if (info->crop_l & 1) { info->crop_l++; info->crop_w--; }
-    if (info->crop_t & 1) { info->crop_t++; info->crop_h--; }
-    info->crop_w &= ~1;
-    info->crop_h &= ~1;
-    if (info->crop_w < 64 || info->crop_h < 64) goto done;
-
-    /* Masked columns left of the picture, well clear of it */
-    info->ob_l = 4;
-    info->ob_r = info->crop_l / 2;
-    if (info->ob_r - info->ob_l < 8) info->ob_r = info->ob_l;     /* none: the default black is used */
-
-    info->white = (1 << info->bits) - 1;
-    info->black_default = 1 << (info->bits - 3);
+    if (!settle_layout(info)) goto done;
 
     /* Colour: the camera's own matrix and daylight, or identity for a camera not in the table */
-    const mf_camera_color_t *cam = NULL;
-    for (int i = 0; i < MF_CAMERA_COUNT; ++i) {
-        if (strcmp(info->model, MF_CAMERAS[i].model) == 0) cam = &MF_CAMERAS[i];
-    }
-    mf_cfa_t origin = MF_CFA_RGGB;
-    if (cam) {
-        info->known_camera = 1;
-        origin = (mf_cfa_t)cam->cfa_at_origin;
-        /* nominal black at the file's precision: ~128 on the 12-bit DIGIC 4 / 5 PowerShots, 512 on
-         * the 12-bit G7 X, 2048 / 512 on the 14-bit G5 X / G1 X */
-        info->black_default = cam->black_bits <= info->bits ? cam->black << (info->bits - cam->black_bits)
-                                                             : cam->black >> (cam->black_bits - info->bits);
-        for (int r = 0; r < 3; ++r)
-            for (int c = 0; c < 3; ++c) info->matrix_q12[r][c] = cam->rgb_cam_q12[r][c];
-    } else {
-        for (int r = 0; r < 3; ++r) info->matrix_q12[r][r] = 4096;
-    }
-    info->cfa = cfa_shift(origin, info->crop_t & 1, info->crop_l & 1);
+    const mf_camera_color_t *cam = camera_colour(info);
 
     if (wb_ok) {
         info->wb_from_camera = 1;
         info->wb_q12[0] = (int)(((uint32_t)wr * 4096u + (uint32_t)wg / 2u) / (uint32_t)wg);
         info->wb_q12[1] = 4096;
         info->wb_q12[2] = (int)(((uint32_t)wb * 4096u + (uint32_t)wg / 2u) / (uint32_t)wg);
-    } else if (cam) {
-        for (int c = 0; c < 3; ++c) info->wb_q12[c] = cam->daylight_q12[c];
     } else {
-        info->wb_q12[0] = 8192; info->wb_q12[1] = 4096; info->wb_q12[2] = 6144;
+        default_wb(info, cam);
     }
     err = MF_ERR_NONE;
 
@@ -476,6 +508,9 @@ struct mf_cr2_reader {
     int raw_y;                              /* row now in raw_row (-1: none yet) */
     int pk_have, pk_next;                   /* DNG: rows in io, and the next one to unpack */
     int pass;
+#ifdef MF_WITH_CR3
+    mf_cr3_dec_t *cr3;
+#endif
     /* black level from the masked columns */
     uint64_t ob_sum, top_sum;
     uint32_t ob_n, top_n;
@@ -603,6 +638,9 @@ static void reset_stream(mf_cr2_reader_t *r) {
     r->failed = 0;
     r->raw_y = -1;
     r->pk_have = r->pk_next = 0;
+#ifdef MF_WITH_CR3
+    if (r->cr3) mf_cr3_rewind(r->cr3);
+#endif
     cursor_restore(&r->cur[0], &r->start[0]);
     if (r->starts_known)
         for (int s = 1; s < r->ncur; ++s) cursor_restore(&r->cur[s], &r->start[s]);
@@ -717,6 +755,9 @@ static int unpack_raw_row(mf_cr2_reader_t *r) {
  * from each cursor, side by side */
 static int decode_raw_row(mf_cr2_reader_t *r) {
     if (r->info.packed) return unpack_raw_row(r);
+#ifdef MF_WITH_CR3
+    if (r->cr3) return mf_cr3_next_row(r->cr3, r->raw_row);
+#endif
     if (r->ncur == 1) return decode_run(r, &r->cur[0], r->raw_row, r->info.raw_w);
     if (!r->starts_known && !find_strip_starts(r)) return 0;
     const int sw = r->info.slices[1];
@@ -815,7 +856,15 @@ mf_err_t mf_cr2_reader_open(mf_cr2_reader_t **out, const char *path, const mf_cr
     r->fp = fopen(path, "rb");
     if (!r->fp) goto fail;
 
-    if (info->packed) {
+#ifdef MF_WITH_CR3
+    if (info->cr3) {
+        err = MF_ERR_MEM;
+        r->cr3 = mf_cr3_open(r->fp, info, r->io, CR2_IO_SIZE, tr);
+        if (!r->cr3) goto fail;
+        r->bytes += mf_cr3_bytes(r->cr3);
+    }
+#endif
+    if (info->packed || info->cr3) {
         reset_stream(r);
         r->pass = 1;
         *out = r;
@@ -877,6 +926,9 @@ fail:
 void mf_cr2_reader_close(mf_cr2_reader_t *r, mf_mem_tracker_t *tr) {
     if (!r) return;
     if (r->fp) fclose(r->fp);
+#ifdef MF_WITH_CR3
+    mf_cr3_close(r->cr3, tr);
+#endif
     mf_mem_free(tr, r->lj_prev, (size_t)r->lj_w * sizeof(uint16_t));
     mf_mem_free(tr, r->lj_cur, (size_t)r->lj_w * sizeof(uint16_t));
     mf_mem_free(tr, r->raw_row, (size_t)r->info.raw_w * sizeof(uint16_t));

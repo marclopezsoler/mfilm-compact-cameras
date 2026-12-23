@@ -3,6 +3,10 @@
 
 #include <stddef.h>
 
+#if defined(MF_TARGET_ML)
+/* Magic Lantern: ml/mfilm/mfilm.c writes the file with the camera's own file functions */
+int mf_write_file(const char *path, const void *data, size_t len);
+#else
 /* open / write / close / stat on the camera (CHDK) and on a PC. */
 #if defined(MF_TARGET_CHDK)
 /* CHDK include/std/stdlib.h declares open/write/close/stat, the O_* values and struct stat. */
@@ -73,5 +77,7 @@ static inline int mf_write_file(const char *path, const void *data, size_t len) 
 #endif
     return (MF_CLOSE(fd) == 0) & (off == len);
 }
+
+#endif /* MF_TARGET_ML */
 
 #endif /* MFILM_IO_H */

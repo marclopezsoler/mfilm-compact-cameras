@@ -44,6 +44,9 @@ typedef struct {
     int white;                      /* (1 << bits) - 1 */
     int black_default;              /* the camera's nominal black (MF_CAMERAS), else 1 << (bits - 3) */
     int packed;                     /* 1: a CHDK DNG, uncompressed packed rows from ljpeg_off on */
+    int cr3;                        /* 1: a CR3 (src/mfilm_cr3.c); its tile width and plane streams follow */
+    int cr3_tile_w;
+    uint32_t cr3_at[8], cr3_end[8];
     int sliced;                     /* cr2_slice[0] != 0 */
     int slices[3];                  /* cr2_slice: strips before the last, their width, the last width */
     int orientation;                /* IFD0 Orientation (v0 develops landscape only) */

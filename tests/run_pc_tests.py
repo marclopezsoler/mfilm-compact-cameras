@@ -55,10 +55,13 @@ SRC = [
     "src/mfilm_cr2.c",
     "src/mfilm_dev_s.c",
 ]
+CR3_SRC = ["src/mfilm_mem.c", "src/mfilm_cr2.c", "src/mfilm_cr3.c", "src/mfilm_dev_s.c"]
 C_TESTS = {
     "test_mfilm_core": SRC + ["tests/test_mfilm_core.c"],
+    # CR3 (PowerShot SX70 HS) is a build option: CHDK's cameras do not write it
+    "test_mfilm_cr3": ["-DMF_WITH_CR3"] + CR3_SRC + ["tests/test_mfilm_cr3.c"],
 }
-CLI_SOURCES = ["src/mfilm_mem.c", "src/mfilm_cr2.c", "src/mfilm_dev_s.c", "tests/mf_dev_cli.c"]
+CLI_SOURCES = ["-DMF_WITH_CR3"] + CR3_SRC + ["tests/mf_dev_cli.c"]
 CFLAGS = "-Wall -Wextra -Werror -std=c99"
 # The camera processor families, with the instruction set chdk/build_flt.sh builds each in
 ARM_TARGETS = {
@@ -131,7 +134,8 @@ def compile_and_run_c():
 
 def check_no_float():
     print("=== No floating point: gcc -mgeneral-regs-only on every src/*.c ===")
-    sh(" && ".join(f"gcc {CFLAGS} -O2 -mgeneral-regs-only -Isrc -c {s} -o build/nofloat.o" for s in SRC)
+    sh(" && ".join(f"gcc {CFLAGS} -DMF_WITH_CR3 -O2 -mgeneral-regs-only -Isrc -c {s} -o build/nofloat.o"
+                   for s in SRC + ["src/mfilm_cr3.c"])
        + " && echo 'OK: no float/double in src/'")
 
     has_arm = sh("command -v arm-none-eabi-gcc >/dev/null && echo yes || echo no", capture=True).stdout.strip()

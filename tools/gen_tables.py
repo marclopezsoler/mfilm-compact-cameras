@@ -40,7 +40,7 @@ XYZ_RGB = [
 # Nominal black and the precision it is given at: the masked-column measure has to land near it.
 # Matrix, CFA and black checked against LibRaw 0.22.2 (rawpy 0.28) on one CC0 sample per camera
 # from raw.pixls.us; LibRaw's measured blacks were 511 / 2048 / 126 / 2048 / 127 / 127 / 513 /
-# 128 / 128 / 128 in the order below.
+# 128 / 128 / 511 (SX70 HS) / 128 in the order below.
 CAMERAS = [
     # model, XYZ -> camera x 10000, CFA at (0, 0), black, black bits
     ("Canon PowerShot G7 X", (9602, -3823, -937, -2984, 11495, 1675, -407, 1415, 5049), 0, 512, 12),
@@ -52,6 +52,7 @@ CAMERAS = [
     ("Canon PowerShot G1 X", (7378, -1255, -1043, -4088, 12251, 2048, -876, 1946, 5805), 0, 512, 14),
     ("Canon PowerShot SX50 HS", (12432, -4753, -1247, -2110, 10691, 1629, -412, 1623, 4926), 0, 128, 12),
     ("Canon PowerShot G12", (13244, -5501, -1248, -1508, 9858, 1935, -270, 1083, 4366), 0, 128, 12),
+    ("Canon PowerShot SX70 HS", (18285, -8907, -1951, -1845, 10688, 1323, 364, 1101, 5139), 0, 512, 14),
     ("Canon PowerShot S95", (13440, -5896, -1279, -1236, 9598, 1931, -180, 1001, 4651), 0, 128, 12),
 ]
 

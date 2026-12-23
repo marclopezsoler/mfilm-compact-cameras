@@ -576,7 +576,7 @@ typedef struct {
     int16_t daylight_q12[3];
 } mf_camera_color_t;
 
-#define MF_CAMERA_COUNT 10
+#define MF_CAMERA_COUNT 11
 static const mf_camera_color_t MF_CAMERAS[MF_CAMERA_COUNT] = {
     { "Canon PowerShot G7 X", 0, 512, 12,
       { { 5787, -868, -824 }, { -987, 6480, -1397 }, { 24, -1930, 6002 } },
@@ -605,6 +605,9 @@ static const mf_camera_color_t MF_CAMERAS[MF_CAMERA_COUNT] = {
     { "Canon PowerShot G12", 0, 128, 12,
       { { 5678, -723, -859 }, { -1307, 7252, -1849 }, { 98, -2045, 6042 } },
       { 7531, 4096, 7731 } },
+    { "Canon PowerShot SX70 HS", 0, 512, 14,
+      { { 4646, 353, -903 }, { -964, 6340, -1281 }, { -154, -1963, 6213 } },
+      { 6694, 4096, 6034 } },
     { "Canon PowerShot S95", 0, 128, 12,
       { { 5388, -385, -906 }, { -1296, 7244, -1851 }, { 74, -1939, 5961 } },
       { 7859, 4096, 7315 } },
