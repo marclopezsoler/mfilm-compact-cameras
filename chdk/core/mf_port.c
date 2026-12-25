@@ -84,6 +84,11 @@ static char *lab_mem;
 static void *lab;
 void *mf_sharp_home;
 
+#ifdef MF_SX70                          /* Magic Lantern has memory enough: no heap of our own */
+void mf_lab_init(void) {}
+void mf_mem_log(const char *when) {}
+static void *get(int size) { return malloc(size); }
+#else
 void mf_lab_init(void) {
     cam_meminfo ex;
     lab_mem = malloc(LAB_BYTES);
@@ -118,6 +123,8 @@ static void *get(int size) {
     }
     return NULL;
 }
+
+#endif
 
 void *fos_port_alloc(int size) {
     void *p = get(size);
@@ -403,7 +410,11 @@ int fos_port_get(int s) {
         case FS_CAM_LANG:
             return -1;
         case FS_CAF: return 0;
+#ifdef MF_SX70
+        case FS_SHARP: case FS_ISO_LOCK: return -1;
+#else
         case FS_SHARP: return mf_screen_is_sharp();
+#endif
         case FS_FSTOP: return mf_fstop(mf_av96());
     }
     return s >= 0 && s < FS_COUNT ? set[s] : 0;
@@ -472,9 +483,14 @@ void fos_port_action(int action, int a, int b) {
 }
 
 int fos_port_lens_manual() { return 0; }
-const char *fos_port_lens_name() { return "8.8-36.8 mm f/1.8-2.8"; }
 const char *fos_port_version() { return MF_VERSION_CORE; }
+#ifdef MF_SX70
+const char *fos_port_lens_name() { return "3.8-247 mm f/3.4-6.5"; }
+const char *fos_port_model() { return "Canon PowerShot SX70 HS"; }
+#else
+const char *fos_port_lens_name() { return "8.8-36.8 mm f/1.8-2.8"; }
 const char *fos_port_model() { return "Canon PowerShot G7 X Mark II"; }
+#endif
 
 /* CHDK reads the battery's voltage: too coarse for a number */
 int fos_port_battery(int *exact) {

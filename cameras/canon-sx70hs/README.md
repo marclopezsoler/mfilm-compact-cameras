@@ -4,7 +4,8 @@
 |---|---|
 | Develop `.CR3` photos on a computer | **Works** |
 | Develop inside the camera (Magic Lantern module) | Builds, tested on a PC with a pretend camera. **Never run on an SX70 HS** |
-| Film rolls, blind shooting, film look in live view | Not made |
+| Full M-Film screen in the camera: canisters, rolls, darkroom | Test build. **Never run on an SX70 HS**, and starting it needs a [risky change](#the-full-m-film-screen-in-the-camera-test-build) |
+| Film look in live view | Not made |
 
 ## How to use it
 
@@ -87,7 +88,55 @@ cameras/canon-sx70hs/develop.sh LUT_FOLDER portra400 prints IMG_0001.CR3 IMG_000
 
 Films: `portra400` `cinestill800t` `ektar100` `gold200` `superia400` `velvia50` `hp5` `trix400`.
 
-## In the camera: for developers, not ready to install
+## The full M-Film screen, in the camera (test build)
+
+![The film shelf with two films, the home page with a roll loaded, and the finished prints](screens.png)
+
+Film canisters, a roll in the camera, and a darkroom that develops your RAW photos: M-Film's own interface, as on
+Canon's EOS cameras. It is a Magic Lantern module, `ml/filmos`, for **firmware 1.1.1** only.
+
+**It has never run on a real SX70 HS.** The pictures above come from its own code on a pretend camera, with real
+SX70 HS photos.
+
+> **Warning: read this before you try it.**
+>
+> - Magic Lantern starts only once the camera's *boot flag* is on. That is a lasting change in the camera's own
+>   memory, not on the card. We found **no confirmed way to turn it on for this model, and none to turn it off again**.
+>   It could go wrong. This guide does not tell you how to do it. Ask in the
+>   [Magic Lantern forum](https://www.magiclantern.fm/forum/index.php?topic=23296.0) first.
+> - Without the boot flag, copying these files to a card does nothing.
+> - With the flag on, a bootable card without `autoexec.bin` makes the camera hang until the battery is taken out.
+> - Magic Lantern's port for this camera is experimental, and copies the camera's ROM to the card. Keep that copy
+>   private: it is Canon's firmware.
+
+If your camera already starts Magic Lantern:
+
+1. Set the camera to **RAW**, not C-RAW.
+2. Unzip `M-Film-SX70HS-in-camera-test3.zip` from [test-3](https://github.com/marclopezsoler/mfilm-compact-cameras/releases/tag/test-3)
+   and copy everything in it to the card.
+3. In Magic Lantern's menu, *Modules*, turn on `filmos`, and restart the camera.
+4. While shooting, press the **Wireless** button. (Magic Lantern's own menu then opens with it in playback.)
+
+| Button | What it does |
+|---|---|
+| Wireless | Opens M-Film |
+| Left / right | Another film |
+| Up / down | Another shelf; hold down to star a film |
+| INFO | 36, 24 or 12 exposures |
+| SET | Load the film, or open what is selected |
+| PLAY | A sample picture, or your prints |
+| MENU | Back |
+| Shutter, half press | Back to the camera at once |
+
+Load a film, take photos, open M-Film again, choose the roll, *Finish roll*, *Develop now*. Prints go to
+`MFILM/PRINTS`. Your RAW files are only read, and no camera setting is changed.
+
+**What it does not do:** show the film look or the frame counter while you shoot (the *Viewfinder* setting has no
+effect), count frames before you open M-Film again, stop you at the end of a roll, or note the aperture.
+
+Build it yourself with `ml/build_filmos_sx70.sh`; test it with `tests/run_filmos_sx70.sh`.
+
+## The simple module: for developers, not ready to install
 
 CHDK does not run on this camera. Magic Lantern has an experimental port for **firmware 1.1.1**, which its own
 notes call less stable than the ones for the EOS R and SX740 HS. `ml/mfilm` is a module for it: *Shoot > M-Film* in its menu, with the
@@ -118,6 +167,9 @@ ML_SRC=$PWD/magiclantern_simplified ml/build_sx70.sh
 - `tests/test_mfilm_cr3.c`: made-up CR3 files, bit for bit, and 600 damaged ones, under the address and
   undefined-behaviour sanitizers.
 - `tests/ml_sim.c`: the module's own code on a pretend camera. Its prints equal the computer's, byte for byte.
+- `tests/run_filmos_sx70.sh`: the full screen's own code, from loading a film to its prints, with real photos, a
+  C-RAW one, a cut-short one, and a stop halfway, under the same sanitizers. The screen, button and task code that
+  talks to Magic Lantern itself is only compiled: no test runs it.
 - The build stops if the module needs a function that this Magic Lantern does not have.
 
 The CR3 decoder follows LibRaw's `crx.cpp` (Alexey Danilchenko, LibRaw LLC), used under the LGPL 2.1.

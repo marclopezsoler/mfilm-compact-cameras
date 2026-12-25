@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #define O_RDONLY 0
 #define O_SYNC 0
 #define ATTR_DIRECTORY 0x10
@@ -33,6 +34,9 @@ void FIO_CloseFile(FILE *f);
 int FIO_GetFileSize(const char *path, uint32_t *size);
 void *fio_malloc(size_t n);
 int get_ms_clock(void);
+int FIO_CreateDirectory(const char *path);
+struct tm;
+void LoadCalendarFromRTC(struct tm *t);
 void msleep(int ms);
 int bmp_printf(uint32_t font, int x, int y, const char *fmt, ...);
 struct menu_entry {

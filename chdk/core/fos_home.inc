@@ -499,7 +499,7 @@ void roll_draw()
         snprintf(b, sizeof(b), "%d", ui_roll.recent[i].no);
         fos_text(cv, &fos_font_s23, R_X, y, b, C_TEXT, OPAQUE, 0);
         fos_text(cv, &fos_font_md, R_X + 72, y, ui_roll.recent[i].time, FC(RAMP_GRAY, 200), OPAQUE, 0);
-        snprintf(b, sizeof(b), "f/%s", ui_roll.recent[i].fstop);
+        snprintf(b, sizeof(b), ui_roll.recent[i].fstop[0] ? "f/%s" : "%s", ui_roll.recent[i].fstop);
         fos_text(cv, &fos_font_md, R_X + 188, y, b, FC(RAMP_GRAY, 200), OPAQUE, 0);
     }
     int left = ui_roll.exposures - ui_roll.shot, bw = (R_W - 14) / 2;

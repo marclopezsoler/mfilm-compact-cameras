@@ -170,6 +170,14 @@ static int big_begin(struct fos_dev *d)
     fos_port_free(d->hist); d->hist = 0;
     fos_port_free(d->inv); d->inv = 0;
     fos_port_free(d->err_rows); d->err_rows = 0;
+#ifdef FOS_CR3
+    {
+        struct fos_cr3_info i;
+        const char *why;
+        d->cr3 = fos_cr3_open(d->cr2, &i, &why);
+        if (!d->cr3) return fail(d, why), 0;
+    }
+#else
     d->buf = fos_port_alloc(CHUNK + 16);
     if (!d->buf) return fail_mem(d, CHUNK + 16), 0;
     d->f = fos_port_open(d->cr2, 0);
@@ -178,6 +186,7 @@ static int big_begin(struct fos_dev *d)
     d->file_pos = d->scan_at;
     d->bp = d->be = d->safe = d->buf;
     d->ff = 0;
+#endif
     d->bitbuf = 0; d->vbits = 0;
     d->jcol = d->comp = 0;
     for (int c = 0; c < 4; c++) d->vpred[c] = 1 << (d->bits - 1);
@@ -328,6 +337,7 @@ static void big_rows(struct fos_dev *d, long n)
         int k = d->raw_w - b->sx;
         if (k > UNPACK) k = UNPACK;
         unpack(d, s, k);
+        if (d->stage == ST_FAIL) return;
         const int a = b->sy - d->crop_t;
         if (a >= 0 && a < b->h * d->big) big_add(b, s, k, b->sx, d->big, (b->sy ^ d->rphase) & 1, d->crop_l);
         memmove(s - d->clrs, s + k - d->clrs, d->clrs * 2);
@@ -351,6 +361,9 @@ static void big_end(struct fos_dev *d)
         d->bfail = 1;
     }
     d->bjpeg = 0;
+#ifdef FOS_CR3
+    fos_cr3_close(d->cr3); d->cr3 = 0;
+#endif
     fos_port_close(d->f); d->f = 0;
     fos_port_free(d->buf); d->buf = 0;
     fos_port_free(d->glow); d->glow = 0;

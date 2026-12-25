@@ -991,7 +991,7 @@ static void lite_roll_draw(void)
         snprintf(b, sizeof(b), "%d", ui_roll.recent[i].no);
         fos_text(cv, &fos_font_s23, INFO_X, y, b, C_TEXT, OPAQUE, 0);
         fos_text(cv, &fos_font_md, INFO_X + 74, y, ui_roll.recent[i].time, C_TEXT, OPAQUE, 0);
-        snprintf(b, sizeof(b), "f/%s", ui_roll.recent[i].fstop);
+        snprintf(b, sizeof(b), ui_roll.recent[i].fstop[0] ? "f/%s" : "%s", ui_roll.recent[i].fstop);
         fos_text(cv, &fos_font_md, INFO_X + 180, y, b, SOFT, OPAQUE, 0);
     }
     k[n++] = (struct lite_key) { FK_SET, ui_realistic() ? T("Rewind roll") : T("Finish roll"), C_ACCENT };

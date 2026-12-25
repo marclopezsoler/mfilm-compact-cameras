@@ -1,5 +1,8 @@
 /* cameras/nikon-p510/film_jpg.c on made-up JPEG files. Run from the repository root, with a build folder. */
 #define FILM_JPG_TEST
+#ifdef __SANITIZE_ADDRESS__      /* stb_image's NEON code lets damaged pictures wrap 16-bit sums, which UBSan reports */
+#define STBI_NO_SIMD
+#endif
 #include "../cameras/nikon-p510/film_jpg.c"
 
 static int fails;

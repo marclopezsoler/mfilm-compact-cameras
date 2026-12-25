@@ -1,0 +1,213 @@
+diff -ruN a/filmos/fos.h b/filmos/fos.h
+--- a/filmos/fos.h	2026-12-25 23:26:16
++++ b/filmos/fos.h	2026-12-25 23:36:04
+@@ -83,6 +83,11 @@
+ /* the canister labels drawn for every stock (tools/gencans.py), read from the
+  * card's ML/DATA as each canister is painted; without it, the painted ones */
+ #define FOS_CANS_FILE "FOSCANS.BIN"
++#ifdef FOS_CR3
++#define FOS_RAW_EXT ".CR3"
++#else
++#define FOS_RAW_EXT ".CR2"
++#endif
+ 
+ extern const int fos_exposure_choices[];        /* 36, 24, 12 */
+ #define FOS_NEXP 3
+diff -ruN a/filmos/fos_cams.h b/filmos/fos_cams.h
+--- a/filmos/fos_cams.h	2026-12-25 23:26:16
++++ b/filmos/fos_cams.h	2026-12-25 23:36:04
+@@ -63,7 +63,15 @@
+     { -0.0407f, 0.1415f, 0.5049f } };
+ /* the body the fork is built for: its scale, and the colours above it takes.
+  * A frame whose body is not one of these is left on the last arm. */
+-#if defined(FOS_POWERSHOT)
++#if defined(FOS_CR3)
++/* the PowerShot SX70 HS (LibRaw's colordata.cpp) */
++static const float XYZ_SX70[3][3] = {
++    { 1.8285f, -0.8907f, -0.1951f },
++    { -0.1845f, 1.0688f, 0.1323f },
++    { 0.0364f, 0.1101f, 0.5139f } };
++#define WHITE_LEVEL 16383
++#define XYZ_CAM XYZ_SX70
++#elif defined(FOS_POWERSHOT)
+ #define WHITE_LEVEL 16383
+ #define XYZ_CAM XYZ_G7X2
+ #elif defined(CONFIG_6D)
+diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
+--- a/filmos/fos_dev.c	2026-12-25 23:26:16
++++ b/filmos/fos_dev.c	2026-12-25 23:36:03
+@@ -348,6 +348,10 @@
+ #define BIG_BANDS   64                  /* a big print's sums are kept in pieces of a megabyte */
+ #define BIG_ROWS    16                  /* its rows finished at a time: a row of JPEG blocks */
+ 
++#ifdef FOS_CR3
++#include "fos_cr3.h"
++#endif
++
+ struct huff
+ {
+     /* a code and its difference bits together, when they fit in
+@@ -416,7 +420,11 @@
+     void *warp_mem;
+     struct big *lb;                     /* the bigger print, from a second reading of the RAW, */
+     int scan_at;                        /* which starts here in the file */
++#ifdef FOS_CR3
++    struct fos_cr3 *cr3;                /* the RAW, a row at a time (fos_cr3.h) */
++    const uint16_t *cr3_row;
+ #endif
++#endif
+     int64_t black_sum;
+     long black_n;
+     int black16;                        /* black level, 1/16 raw units */
+@@ -936,7 +944,9 @@
+     /* the 1-inch PowerShots: the picture area starts at 132, light reaches the columns from 96 on
+      * (LibRaw's and RawSpeed's tables: masked up to 76) */
+     if (d->raw_w == 5632 && d->ob_r > 72) d->ob_r = 72;
++#ifndef FOS_CR3                          /* cr3_open has it from the camera table */
+     d->rphase = row_phase(d->raw_w, d->raw_h);
++#endif
+ #ifdef FOS_LOWMEM
+     /* one line of the print is summed at a time: the rows must come in order, top to bottom */
+     if (d->slices[0]) return fail(d, "this RAW's layout needs more memory");
+@@ -1380,6 +1390,32 @@
+ 
+ /* the next count samples of the lossless JPEG into out[0..count-1];
+  * out[-clrs..-1] hold the ones before */
++#ifdef FOS_CR3
++static int cr3_open(struct fos_dev *d)
++{
++    struct fos_cr3_info i;
++    const char *why;
++    d->cr3 = fos_cr3_open(d->cr2, &i, &why);
++    if (!d->cr3) return fail(d, why);
++    d->white = WHITE_LEVEL; d->xyz = XYZ_CAM;
++    d->orient = i.orient >= 1 && i.orient <= 8 ? i.orient : 1;
++    d->wide = d->sensor_w = i.raw_w; d->high = i.raw_h; d->clrs = 1; d->bits = i.bits;
++    d->crop_l = i.crop_l; d->crop_t = i.crop_t; d->crop_w = i.crop_w; d->crop_h = i.crop_h;
++    d->ob_l = i.ob_l; d->ob_r = i.ob_r;
++    for (int c = 0; c < 3; c++) d->wb[c] = i.wb[c];
++    d->rphase = i.red_odd_row;
++    return setup_maps(d);
++}
++
++/* the next samples, in order; never more than what is left of a row. A damaged file fails the frame */
++static void unpack(struct fos_dev *d, uint16_t *out, int count)
++{
++    const int x = (int) (d->done % d->raw_w);
++    if (!x && !(d->cr3_row = fos_cr3_row(d->cr3))) fail(d, "the RAW file is damaged");
++    if (d->cr3_row) memcpy(out, d->cr3_row + x, count * 2);
++    else memset(out, 0, count * 2);
++}
++#else
+ static __attribute__((noinline)) void unpack(struct fos_dev *d, uint16_t *out, int count)
+ {
+     const int clrs = d->clrs, wide = d->wide;
+@@ -1441,6 +1477,7 @@
+     }
+     d->comp = comp; d->jcol = jcol;
+ }
++#endif /* FOS_CR3 */
+ 
+ /* a raw row's samples v..vend-1 into its print pixels: segment by segment
+  * (next: where the next starts, at[] the sample of a column; off: where
+@@ -1802,6 +1839,7 @@
+         if (k > UNPACK) k = UNPACK;
+         if (k > d->total - d->done) k = (int) (d->total - d->done);
+         unpack(d, s, k);
++        if (d->stage == ST_FAIL) return;
+         if (d->hw_bpp) hw_check(d, s, k);
+         scatter(d, s, k);
+         /* the last of each component, for the next ones' prediction */
+@@ -2259,6 +2297,9 @@
+     plate_drop();
+     if (!d) return;
+     if (d->hw_bpp) hwdec->release();
++#ifdef FOS_CR3
++    fos_cr3_close(d->cr3);
++#endif
+     if (d->f) fos_port_close(d->f);
+     fos_port_free(d->buf); fos_port_free(d->rowoff); fos_port_free(d->seg_of);
+     fos_port_free(d->seg_x0); fos_port_free(d->seg_off); fos_port_free(d->seg_desc); fos_port_free(d->desc_off); fos_port_free(d->seg_piece);
+@@ -3774,6 +3815,11 @@
+             case ST_OPEN:
+                 for (int k = 1; k < NMAX; k++) recip[k] = 65536 / k;
+                 if (!tables_ready()) return fail_mem(d, (int) sizeof(*tab));
++#ifdef FOS_CR3
++                if (cr3_open(d) < 0) return -1;
++                d->stage = ST_DECODE;
++                break;
++#endif
+                 d->f = fos_port_open(d->cr2, 0);
+                 if (!d->f) return fail(d, /* i18n: xs */ N_("can't open the RAW file"));
+                 d->file_at = -1;
+@@ -3808,9 +3854,13 @@
+                     return fail(d, /* i18n: xs */ N_("no colour table for this film on the card"));
+                 }
+                 decode(d, 1 << 14);
++                if (d->stage == ST_FAIL) return -1;
+                 if (d->done >= d->total)
+                 {
+                     hw_end(d);
++#ifdef FOS_CR3
++                    fos_cr3_close(d->cr3); d->cr3 = 0;
++#endif
+                     fos_port_close(d->f);
+                     d->f = 0;
+                     fos_port_free(d->buf); d->buf = 0;
+@@ -3931,6 +3981,7 @@
+ #ifdef FOS_LOWMEM
+                 if (d->row < 0) { if (!big_begin(d)) return -1; d->row = 0; break; }
+                 big_rows(d, 1 << 14);
++                if (d->stage == ST_FAIL) return -1;
+                 if (d->row >= d->lb->h)
+ #else
+                 if (d->row < 0) { big_begin(d); d->row = 0; break; }
+diff -ruN a/filmos/fos_gfx.h b/filmos/fos_gfx.h
+--- a/filmos/fos_gfx.h	2026-12-25 23:26:16
++++ b/filmos/fos_gfx.h	2026-12-25 23:36:03
+@@ -130,7 +130,11 @@
+  * is DISP, and the trash button is Av (it erases in Canon's playback) */
+ #if defined(FOS_POWERSHOT)
+ /* the PowerShot G7 X Mark II: INFO is its RING FUNC. button, and Wi-Fi opens M-Film and home */
++#ifdef FOS_CR3                          /* the SX70 HS has an INFO button */
++#define FOS_KEY_INFO  "INFO"
++#else
+ #define FOS_KEY_INFO  "RING"
++#endif
+ #define FOS_KEY_TRASH "WI-FI"
+ #define FOS_STAR_HOLD 1
+ #elif defined(CONFIG_1100D) || defined(FOS_KEY_DISP)
+diff -ruN a/filmos/fos_lab.c b/filmos/fos_lab.c
+--- a/filmos/fos_lab.c	2026-12-25 23:26:16
++++ b/filmos/fos_lab.c	2026-12-25 23:36:03
+@@ -756,7 +756,7 @@
+         /* shot with Image quality set to a JPEG one: Canon's .JPG of the
+          * same name is there instead, and the darkroom can say so */
+         char *ext = strrchr(frames[i].cr2, '.');
+-        if (!ext || strcmp(ext, ".CR2")) continue;
++        if (!ext || strcmp(ext, FOS_RAW_EXT)) continue;
+         memcpy(ext, ".JPG", 4);
+         f = open_frame_file(frames[i].cr2);
+         if (f)
+@@ -764,7 +764,7 @@
+             fos_port_close(f);
+             frames[i].jpeg = 1;         /* cr2 names the JPEG now */
+         }
+-        else memcpy(ext, ".CR2", 4);
++        else memcpy(ext, FOS_RAW_EXT, 4);
+     }
+     /* a file that isn't there by any name is called by the roll's other
+      * names, as the camera would have named it: _MG_0012.CR2 in Adobe RGB,
+diff -ruN a/filmos/fos_pages.c b/filmos/fos_pages.c
+--- a/filmos/fos_pages.c	2026-12-25 23:26:16
++++ b/filmos/fos_pages.c	2026-12-25 23:36:04
+@@ -1655,7 +1655,7 @@
+         snprintf(b, sizeof(b), "%d", ui_roll.recent[i].no);
+         fos_text_r(cv, &fos_font_mdb, x + 30, y, b, i == 0 ? C_TEXT : C_TEXT2, OPAQUE, 0);
+         fos_text(cv, &fos_font_md, x + 54, y, ui_roll.recent[i].time, C_TEXT2, OPAQUE, 0);
+-        snprintf(b, sizeof(b), "f/%s", ui_roll.recent[i].fstop);
++        snprintf(b, sizeof(b), ui_roll.recent[i].fstop[0] ? "f/%s" : "%s", ui_roll.recent[i].fstop);
+         fos_text(cv, &fos_font_md, x + 140, y, b, C_TEXT3, OPAQUE, 0);
+     }
+ 
+Binary files a/filmos/tools/__pycache__/catalog.cpython-313.pyc and b/filmos/tools/__pycache__/catalog.cpython-313.pyc differ

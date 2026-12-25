@@ -13,6 +13,7 @@ int ui_look_at(int k)
     {
         [CAMERA_TOUCH]   = { LOOK_TOUCHABLE, LOOK_CLASSIC, LOOK_DIAL, LOOK_LITE },
         [CAMERA_LOW_RAM] = { LOOK_LITE, LOOK_CLASSIC, LOOK_DIAL },
+        [CAMERA_KEYS]    = { LOOK_CLASSIC, LOOK_LITE, LOOK_DIAL },
     };
     return k >= 0 && k < LOOKS ? order[fos_port_kind()][k] : 0;
 }

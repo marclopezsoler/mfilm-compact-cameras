@@ -19,6 +19,9 @@
 
 #define ROLLS           "A/MFILM/ROLLS"
 #define DCIM            "A/DCIM"
+#ifndef MF_RAW_EXT
+#define MF_RAW_EXT      ".CR2"          /* .CR3 on the SX70 HS (ml/filmos) */
+#endif
 #define LOOK_EVERY_MS   300
 #define LOOK_FOR_MS     10000           /* a picture is on the card this long after Canon has counted it, or not at all */
 #define LOOK_AHEAD      6               /* numbers after the newest picture that are tried: movies take some */
@@ -206,7 +209,7 @@ static int look(void) {
         static const char *const prefix[2] = { "IMG_", "_MG_" };        /* sRGB, Adobe RGB */
         for (int p = 0; p < 2; ++p) {
             char file[16], path[48];
-            mf_snprintf(file, sizeof(file), "%s%04d.CR2", prefix[p], newest + k);
+            mf_snprintf(file, sizeof(file), "%s%04d" MF_RAW_EXT, prefix[p], newest + k);
             mf_snprintf(path, sizeof(path), DCIM "/%s/%s", top, file);
             if (!there(path)) continue;
             newest += k;
@@ -257,6 +260,11 @@ int mf_rolls_poll(void) {
 }
 
 void mf_rolls_sync(void) {
+#ifdef MF_NO_COUNTER                    /* nothing says that a picture was taken: the card does */
+    full_sync(0);
+    mf_roll.need_wind = 0;
+    return;
+#endif
     if (look_until) look();
 }
 
@@ -289,7 +297,7 @@ void mf_rolls_load(int film, int exposures) {
     mf_time_text(h.loaded_at, sizeof(h.loaded_at), 0);
     if (!top[0]) mf_snprintf(h.start_after, sizeof(h.start_after), "none");
     else if (!newest) mf_snprintf(h.start_after, sizeof(h.start_after), "%s/-", top);
-    else mf_snprintf(h.start_after, sizeof(h.start_after), "%s/IMG_%04d.CR2", top, newest);
+    else mf_snprintf(h.start_after, sizeof(h.start_after), "%s/IMG_%04d" MF_RAW_EXT, top, newest);
     if (mf_roll_write_header(log_file, &h) != MF_ERR_NONE || !read_log(NULL, NULL)) {
         mf_log("rolls: cannot write %s", log_file);
         mf_roll.loaded = 0;
