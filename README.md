@@ -4,7 +4,8 @@
 > - [Canon PowerShot SX200 IS](cameras/canon-sx200is/): test build, checked on a PC only, **not yet run on the camera**
 > - [Canon PowerShot SX70 HS](cameras/canon-sx70hs/): develops its CR3 photos on a computer; the in-camera
 >   module is a developer build, **not yet run on the camera**
-> - [Nikon Coolpix P510](cameras/nikon-p510/): not started
+> - [Nikon Coolpix P510](cameras/nikon-p510/): film looks for its JPEG photos on a computer; nothing runs in the
+>   camera. **Not yet tried on a P510 photo**
 >
 > M-Film is made by [HNGSeries](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK), who are not
 > involved in this fork: please report problems with these cameras here, not to them. The rest of this page is

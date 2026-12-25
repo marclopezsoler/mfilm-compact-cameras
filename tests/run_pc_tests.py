@@ -60,6 +60,9 @@ C_TESTS = {
     "test_mfilm_core": SRC + ["tests/test_mfilm_core.c"],
     # CR3 (PowerShot SX70 HS) is a build option: CHDK's cameras do not write it
     "test_mfilm_cr3": ["-DMF_WITH_CR3"] + CR3_SRC + ["tests/test_mfilm_cr3.c"],
+    # Computer-only tool for the Nikon Coolpix P510; it may use floating point and libm
+    "test_film_jpg": ["-Wno-unused-function", "src/mfilm_mem.c", "src/mfilm_cr2.c", "src/mfilm_dev_s.c",
+                      "tests/test_film_jpg.c", "-lm"],
 }
 CLI_SOURCES = ["-DMF_WITH_CR3"] + CR3_SRC + ["tests/mf_dev_cli.c"]
 CFLAGS = "-Wall -Wextra -Werror -std=c99"
@@ -123,7 +126,7 @@ def compile_and_run_c():
         raise SystemExit("WSL is required on Windows (GCC, sanitizers, arm-none-eabi-gcc).")
     for name, sources in C_TESTS.items():
         srcs = " ".join(sources)
-        print(f"=== {name}: gcc {CFLAGS} -O2, no -lm ===")
+        print(f"=== {name}: gcc {CFLAGS} -O2{'' if '-lm' in sources else ', no -lm'} ===")
         sh(f"gcc {CFLAGS} -O2 -Isrc {srcs} -o build/{name} && ./build/{name}")
         print(f"=== {name} under ASan + UBSan (leaks checked, first error fatal) ===")
         sh(f"gcc {CFLAGS} -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer "

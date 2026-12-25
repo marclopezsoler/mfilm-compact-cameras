@@ -6,7 +6,7 @@ One folder per camera model, each with its own status, install guide and notes.
 |---|---|---|---|
 | Canon PowerShot SX200 IS | [canon-sx200is](canon-sx200is/) | Test build, checked on a PC only | In camera, CHDK module |
 | Canon PowerShot SX70 HS | [canon-sx70hs](canon-sx70hs/) | Computer: works. In camera: builds, never run on one | Script, and a Magic Lantern module |
-| Nikon Coolpix P510 | [nikon-p510](nikon-p510/) | Not started | To be decided |
+| Nikon Coolpix P510 | [nikon-p510](nikon-p510/) | Computer: works, not yet tried on a P510 photo. In camera: no known way | Script, on JPEG photos |
 
 ## Add a camera
 
