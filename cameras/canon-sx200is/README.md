@@ -1,12 +1,18 @@
 # Canon PowerShot SX200 IS
 
-Load a film, shoot a roll and develop it **inside the camera**.
+The M-Film screen with its film canisters, rolls and darkroom, **inside the camera**.
+
+![The film shelf, the home page with a roll loaded, the roll, and another shelf](screens.png)
+
+*Pictures from the simulator on a computer, not from a real camera.*
 
 > [!WARNING]
-> **Test version. It has never run on a real SX200 IS.** It was tested on a computer, with photos from similar
-> cameras. Use a spare card, and copy your photos off it first.
+> **Test version. It has never run on a real SX200 IS.** It was tested against a pretend camera on a computer, with
+> a photo from a similar one. Colours, speed, memory and buttons may not work on the real camera. Use a spare card,
+> and copy your photos off it first.
 
-Nothing is installed permanently: everything runs from the card. Without the card, the camera is as before.
+Nothing is installed permanently, and the camera's firmware is not changed: everything runs from the card. Without
+the card, the camera is as before.
 
 ## How to use it
 
@@ -19,12 +25,12 @@ Put the card in the camera and format it **in the camera**. This **deletes every
 
 ### 2. Copy the files
 
-1. Download [`M-Film-SX200IS-card-test1.zip`](https://github.com/marclopezsoler/mfilm-compact-cameras/releases/download/test-1/M-Film-SX200IS-card-test1.zip) and unzip it.
+1. Download [`M-Film-SX200IS-film-shelf-test4.zip`](https://github.com/marclopezsoler/mfilm-compact-cameras/releases/download/test-4/M-Film-SX200IS-film-shelf-test4.zip) and unzip it.
 2. Open the unzipped folder and copy **everything inside it** to the card. Do not put it in another folder: when you
    open the card you must see `PS.FI2`, `DISKBOOT.BIN`, `vers.req`, `CHDK` and `MFILM`.
 3. Eject the card. Leave its small lock switch **unlocked**, and put it back in the camera.
 
-CHDK, M-Film and the 8 films are all in the zip.
+CHDK, M-Film and all the films are in the zip.
 
 ### 3. Check your camera's version
 
@@ -52,19 +58,33 @@ To check it, look at the card on a computer: there must be a `CRW_....DNG` file 
 
 ### 6. Load a film and shoot
 
-1. Press **Print**, then **MENU** → **Miscellaneous** → **Tools** → **M-Film**.
-2. Choose **Load film**. Pick the film with up and down, and 24 or 36 exposures with left and right. Press **SET**.
-3. Press **MENU** to close M-Film, leave `ALT` with **Print**, and take photos as usual.
+1. Press **Print**, then **MENU** → **Miscellaneous** → **Tools** → **M-Film film shelf**.
+2. Choose **Load film** and press **SET**. Left and right move along the films; up and down change the shelf (colour,
+   slide, black and white, cine). **DISP** changes the number of exposures.
+3. Press **SET** to load the film.
+4. If M-Film is still open, press the shutter button halfway to close it. Take photos as usual.
 
-The screen does not show the film look while you shoot.
+The screen does not show the film look or a frame counter while you shoot. Your frames are counted when you open
+M-Film again.
 
 ### 7. Develop
 
-1. Open M-Film again, as in step 6. It counts your new photos.
-2. Choose **Darkroom**, then the roll, then a photo, and develop it.
-3. Wait until it says **Saved**. Do not turn the camera off or open the card door before that.
+1. Open M-Film again, as in step 6.
+2. Choose your roll, press **SET**, and choose **Develop now**.
+3. Wait until it says **Done**. Do not turn the camera off or open the card door before that.
+4. Press **SET** to see the prints.
 
-The prints are JPEG files on the card, in `MFILM/PRINTS`, in one folder per roll. Your original photos are never changed.
+The prints are JPEG files on the card, in `MFILM/PRINTS`. Your original photos are never changed.
+
+### Buttons
+
+| Button | In M-Film |
+|---|---|
+| Arrows, dial, **SET** | Move and choose |
+| **MENU** | Back |
+| **DISP** | What the screen calls `DISP` |
+| Zoom lever | What the screen calls `ZOOM`: sample picture, prints |
+| Shutter halfway, or **Print** | Close M-Film |
 
 ### Go back to normal
 
@@ -76,7 +96,9 @@ Turn the camera off and on: CHDK is gone until you start it again. To remove it 
 |---|---|
 | The camera freezes | Take the battery out, put it back and turn the camera on |
 | No **Firm Update...** in the menu | You must be in playback. Check that `PS.FI2` is on the card and not inside another folder |
-| M-Film is not under Tools | Check that `CHDK/MODULES/MFILM.FLT` is on the card |
+| Wrong colours after closing M-Film | Turn the camera off and on |
+| M-Film opens and closes at once | There was not enough memory: turn the camera off and on, start CHDK, and open M-Film first |
+| M-Film is not under Tools | Check that `CHDK/MODULES/MFILMOS.FLT` is on the card |
 | M-Film does not count your photos | Check step 5: each photo needs its `.DNG` file |
 | `Battery too low` | Charge the battery before developing |
 
@@ -88,11 +110,30 @@ and add `MFILM/PROBE.LOG`.
 
 - Colour is approximate: CHDK's SX200 colour matrix is marked "need fixing" in its own source.
 - Prints are small (720 x 480), landscape only, cropped from 4:3 to 3:2.
-- There are 8 films, and the live view does not show the film look.
+- The live view does not show the film look.
+- The screen has 240 rows and M-Film draws 480, so small text looks coarser than on other cameras.
+- CHDK has 4 MB on this camera. M-Film works within that in the simulator; the real camera may leave less.
+
+### The simple menu
+
+The earlier version, a text menu with 8 films, needs much less memory. If the film shelf does not work on your
+camera, try [`M-Film-SX200IS-card-test1.zip`](https://github.com/marclopezsoler/mfilm-compact-cameras/releases/download/test-1/M-Film-SX200IS-card-test1.zip)
+on a freshly formatted card. It has never run on a real camera either.
 
 ## For developers: build the module
 
-The zip already has all of this. To make the card yourself: the **full** CHDK 1.7.0 package for your firmware from
+The film shelf (`chdk/filmos/`):
+
+```bash
+CHDK_SRC=/path/to/chdk MFILM_EOS=/path/to/mfilm-canon-film-simulation MF_CARD_DIR=/path/to/unpacked-v0.3.0-eos-m \
+    bash chdk/build_filmos_sx200.sh build/sx200
+CHDK_SRC=/path/to/chdk bash tests/run_filmos_sx200.sh build/sx200 PHOTO.DNG build/sx200-test
+```
+
+`MFILMOS.FLT` goes in `CHDK/MODULES/`, and `MFILM` on the card. The test runs all but `cf_module.c` (the screen
+memory, palette and buttons of the real camera) with no more memory than the camera has.
+
+The simple menu: to make its card yourself, the **full** CHDK 1.7.0 package for your firmware from
 <https://mighty-hoernsche.de/trunk/> (checked against build 6358; 1.6.x does not work), `MFILM.FLT` in
 `CHDK/MODULES/`, `LOOK00.LUT` to `LOOK07.LUT` from
 [`mfilm-0.2.5-tables.zip`](https://github.com/HNGSeries/mfilm-canon-film-simulation/releases/tag/v0.2.5) in

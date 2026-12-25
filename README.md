@@ -1,13 +1,14 @@
 > [!IMPORTANT]
 > **Unofficial M-Film fork for more compact cameras.** Each model has its own folder in **[cameras/](cameras/)**:
 >
-> - [Canon PowerShot SX200 IS](cameras/canon-sx200is/): test build, checked on a PC only, **not yet run on the camera**.
+> - [Canon PowerShot SX200 IS](cameras/canon-sx200is/): the full M-Film screen in the camera, as a test build
+>   checked on a PC only, **not yet run on the camera**.
 >   [Step-by-step guide](cameras/canon-sx200is/README.md#how-to-use-it)
 > - [Canon PowerShot SX70 HS](cameras/canon-sx70hs/): develops its CR3 photos on a computer; the full
 >   M-Film screen in the camera is a test build, **not yet run on the camera**, and starting it is risky.
 >   [Step-by-step guide](cameras/canon-sx70hs/README.md#how-to-use-it)
-> - [Nikon Coolpix P510](cameras/nikon-p510/): film looks for its JPEG photos on a computer; nothing runs in the
->   camera. **Not yet tried on a P510 photo**.
+> - [Nikon Coolpix P510](cameras/nikon-p510/): the full M-Film screen on a computer, for its JPEG photos; nothing
+>   runs in the camera. **Not yet tried on a P510 photo**.
 >   [Step-by-step guide](cameras/nikon-p510/README.md#how-to-use-it)
 >
 > M-Film is made by [HNGSeries](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK), who are not

@@ -1,7 +1,7 @@
 #ifndef FOS_CR3_H
 #define FOS_CR3_H
-/* The darkroom's way to a CR3 (PowerShot SX70 HS): M-Film's own reader (src/mfilm_cr3.c), a sensor row
- * at a time. fos_dev.c is built with -DFOS_CR3 to use it in place of its CR2 decoder. */
+/* The darkroom's way to a CR3 (PowerShot SX70 HS), a CHDK DNG (SX200 IS) or a Coolpix JPEG (web/p510): a
+ * sensor row at a time. fos_dev.c is built with -DFOS_CR3 to use it in place of its CR2 decoder. */
 #include <stdint.h>
 
 struct fos_cr3_info {
@@ -10,6 +10,8 @@ struct fos_cr3_info {
     int bits, orient;
     int red_odd_row;            /* 1: the red rows of the sensor are the odd ones */
     int wb[3];                  /* red, green, blue as shot; 0s: not known */
+    int white;                  /* 0: the camera's usual one (fos_cams.h) */
+    const float (*xyz)[3];      /* XYZ -> the camera's colours; NULL: likewise */
 };
 
 struct fos_cr3;

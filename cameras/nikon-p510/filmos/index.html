@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M-Film for Nikon P510 photos</title>
+<style>
+  :root { --ink: #eceae6; --dim: #a09c95; --amber: #f5a524; --body: #1c1c1e; --edge: #323236; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #0c0c0d; color: var(--ink); font: 16px/1.5 system-ui, sans-serif; padding: 24px 16px 48px; }
+  main { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0; }
+  p { margin: 4px 0 20px; color: var(--dim); }
+  .camera { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; justify-content: center; padding: 24px; background: var(--body); border: 1px solid var(--edge); border-radius: 28px; }
+  .screen { position: relative; flex: 1 1 560px; max-width: 760px; aspect-ratio: 3 / 2; background: #000; border-radius: 8px; overflow: hidden; }
+  canvas { width: 100%; height: 100%; display: block; }
+  .card { position: absolute; inset: 0; background: #0c0c0d; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 16px; }
+  .card[hidden] { display: none; }
+  .card b { font-size: 24px; }
+  .card span { color: var(--dim); }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  button { font: 600 14px system-ui, sans-serif; color: var(--ink); background: #2b2b2f; border: 1px solid #45454b; border-radius: 10px; min-height: 44px; padding: 0 18px; cursor: pointer; }
+  button:hover { background: #38383d; } button:active { background: #202023; }
+  button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  button.main { background: var(--amber); border-color: var(--amber); color: #1a1204; }
+  button:disabled { opacity: .4; cursor: default; }
+  .keys { display: grid; grid-template-columns: repeat(3, 64px); gap: 8px; }
+  .keys button { padding: 0; height: 52px; }
+  .keys .set { border-radius: 50%; height: 64px; }
+  .keys .wide { grid-column: 1 / -1; }
+  section { margin-top: 28px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  #prints { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-top: 12px; }
+  #prints a { color: var(--dim); font-size: 13px; text-decoration: none; overflow-wrap: anywhere; }
+  #prints img { width: 100%; aspect-ratio: 3 / 2; object-fit: contain; background: #000; border-radius: 6px; display: block; }
+  #note { color: var(--amber); min-height: 24px; margin: 12px 0 0; }
+</style>
+<main>
+  <h1>M-Film for Nikon P510 photos</h1>
+  <p>Load a film, add your P510 photos, develop them. Everything stays on this computer; your originals are not changed.</p>
+  <div class="camera">
+    <div class="screen">
+      <canvas id="screen" width="720" height="480" aria-label="M-Film screen"></canvas>
+      <div class="card" id="card"><b id="title">Starting</b><span id="text">Unpacking the films</span>
+        <div class="row"><button class="main" id="add" hidden>Add photos</button><button id="shelf" hidden>Choose a film</button><button id="finish" hidden>Develop</button></div></div>
+    </div>
+    <div class="keys">
+      <button data-k="menu">MENU</button><button data-k="up" aria-label="Up">▲</button><button data-k="info">INFO</button>
+      <button data-k="left" aria-label="Left">◀</button><button data-k="set" class="set">SET</button><button data-k="right" aria-label="Right">▶</button>
+      <button data-k="wheelL" aria-label="Wheel left">↺</button><button data-k="down" aria-label="Down">▼</button><button data-k="wheelR" aria-label="Wheel right">↻</button>
+      <button data-k="play">PLAY</button><button data-k="trash" style="grid-column: 3">TRASH</button><button id="leave" class="wide">SHUTTER</button>
+    </div>
+  </div>
+  <div id="note" role="status"></div>
+  <p>Keyboard: arrows, Enter = SET, Esc = MENU, I = INFO, P = PLAY, T = TRASH, Space = SHUTTER (back to adding photos).</p>
+  <section id="out" hidden>
+    <h2 id="count"></h2>
+    <button class="main" id="save">Save all prints (ZIP)</button>
+    <div id="prints"></div>
+  </section>
+  <input type="file" id="pick" accept="image/jpeg,.jpg,.jpeg" multiple hidden>
+</main>
+<script>var MFilmFiles = [];</script>
+<script src="mfilm.js"></script><script src="films.js"></script><script src="samples.js"></script><script src="page.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id), g = $('screen').getContext('2d'), img = g.createImageData(720, 480), px = new Uint32Array(img.data.buffer);
+let cam;
+const ui = {
+  draw(s, p) {
+    const c = new Uint32Array(256);
+    for (let i = 0; i < 256; ++i) c[i] = 0xFF000000 | (p[i] & 255) << 16 | p[i] & 0xFF00 | p[i] >> 16 & 255;
+    for (let i = 0; i < px.length; ++i) px[i] = c[s[i]];
+    g.putImageData(img, 0, 0);
+  },
+  log(s) { console.debug(s); },
+  state(c) {
+    $('card').hidden = !!c.running;
+    const roll = c.exposures > 0, full = roll && c.shot >= c.exposures;
+    $('title').textContent = !roll ? 'No film loaded' : c.film + ' · ' + c.shot + ' of ' + c.exposures;
+    $('text').textContent = !roll ? 'Choose a film first' : full ? 'The roll is full' : 'Add P510 photos (.JPG), or drop them here';
+    $('add').hidden = !roll || full; $('shelf').hidden = roll; $('finish').hidden = !roll || !c.shot;
+  },
+};
+async function add(files) {
+  if (!cam || cam.running || !cam.exposures) { $('note').textContent = 'Load a film first, then add photos.'; return; }
+  const list = [];
+  for (const f of files) list.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+  const left = cam.add(list);
+  $('note').textContent = left.length ? 'Not added: ' + left.map((x) => x.name + ' (' + x.why + ')').join(', ') : '';
+}
+const save = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+let shown = '';
+function prints() {
+  const all = cam.look(), id = [...all.keys()].join();
+  if (id === shown) return;
+  shown = id;
+  $('out').hidden = !all.size;
+  $('count').textContent = all.size + (all.size === 1 ? ' print' : ' prints');
+  for (const a of $('prints').children) URL.revokeObjectURL(a.href);
+  $('prints').replaceChildren(...[...all.values()].map((p) => {
+    const a = document.createElement('a'), i = document.createElement('img');
+    a.href = i.src = URL.createObjectURL(new Blob([p.bytes()], { type: 'image/jpeg' }));
+    a.download = p.name; i.alt = ''; i.loading = 'lazy'; a.append(i, p.name);
+    return a;
+  }));
+}
+start(ui).then((c) => { window.cam = cam = c; setInterval(prints, 1500); }).catch((e) => { $('card').hidden = false; $('title').textContent = 'M-Film could not start'; $('text').textContent = 'Try an up-to-date Chrome, Edge, Firefox or Safari. ' + e; });
+$('add').onclick = () => $('pick').click();
+$('pick').onchange = () => { add([...$('pick').files]).then(() => { $('pick').value = ''; }); };
+$('shelf').onclick = () => cam.shelf();
+$('finish').onclick = () => cam.finish();
+$('leave').onclick = () => cam && cam.leave();
+$('save').onclick = () => save(zip([...cam.look().values()].map((p) => [p.name, p.bytes()])), 'M-Film prints.zip');
+document.querySelectorAll('[data-k]').forEach((b) => {
+  const k = KEY[b.dataset.k], up = () => { if (b.held) { b.held = 0; cam.key(k, 1); } };
+  b.onpointerdown = () => { if (cam) { b.held = 1; cam.key(k); } };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = up;
+  b.onclick = (e) => { if (cam && !e.detail) { cam.key(k); cam.key(k, 1); } };     // from the keyboard
+});
+const KEYS = { ArrowLeft: 1, ArrowRight: 2, ArrowUp: 3, ArrowDown: 4, Enter: 7, Escape: 8, i: 9, I: 9, p: 10, P: 10, t: 11, T: 11 };
+onkeydown = (e) => {
+  if (!cam || e.metaKey || e.ctrlKey || e.altKey || (e.target.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' '))) return;
+  if (e.key === ' ') cam.leave(); else if (KEYS[e.key]) { if (!e.repeat) cam.key(KEYS[e.key]); } else return;
+  e.preventDefault();
+};
+onkeyup = (e) => { if (cam && KEYS[e.key] && !(e.target.tagName === 'BUTTON' && e.key === 'Enter')) cam.key(KEYS[e.key], 1); };
+ondragover = (e) => e.preventDefault();
+ondrop = (e) => { e.preventDefault(); add([...e.dataTransfer.files]); };
+</script>
+</html>

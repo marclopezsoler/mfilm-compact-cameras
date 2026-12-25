@@ -1,11 +1,13 @@
 diff -ruN a/filmos/fos.h b/filmos/fos.h
 --- a/filmos/fos.h	2026-12-25 23:26:16
-+++ b/filmos/fos.h	2026-12-25 23:36:04
-@@ -83,6 +83,11 @@
++++ b/filmos/fos.h	2026-12-26 00:22:02
+@@ -83,6 +83,13 @@
  /* the canister labels drawn for every stock (tools/gencans.py), read from the
   * card's ML/DATA as each canister is painted; without it, the painted ones */
  #define FOS_CANS_FILE "FOSCANS.BIN"
-+#ifdef FOS_CR3
++#if defined(MF_SX200)
++#define FOS_RAW_EXT ".DNG"
++#elif defined(FOS_CR3) && !defined(MF_P510)
 +#define FOS_RAW_EXT ".CR3"
 +#else
 +#define FOS_RAW_EXT ".CR2"
@@ -15,7 +17,7 @@ diff -ruN a/filmos/fos.h b/filmos/fos.h
  #define FOS_NEXP 3
 diff -ruN a/filmos/fos_cams.h b/filmos/fos_cams.h
 --- a/filmos/fos_cams.h	2026-12-25 23:26:16
-+++ b/filmos/fos_cams.h	2026-12-25 23:36:04
++++ b/filmos/fos_cams.h	2026-12-26 00:22:02
 @@ -63,7 +63,15 @@
      { -0.0407f, 0.1415f, 0.5049f } };
  /* the body the fork is built for: its scale, and the colours above it takes.
@@ -33,9 +35,66 @@ diff -ruN a/filmos/fos_cams.h b/filmos/fos_cams.h
  #define WHITE_LEVEL 16383
  #define XYZ_CAM XYZ_G7X2
  #elif defined(CONFIG_6D)
+diff -ruN a/filmos/fos_dark.c b/filmos/fos_dark.c
+--- a/filmos/fos_dark.c	2026-12-25 23:26:16
++++ b/filmos/fos_dark.c	2026-12-26 00:22:02
+@@ -286,7 +286,7 @@
+     if (count_waiting(0)) h[n++] = (struct hint) { FOS_KEY_INFO, dev };
+     if (r && !r->in_camera) h[n++] = (struct hint) { "<", T("Delete") };
+     if (r && can_again(r)) h[n++] = (struct hint) { ">", T("Develop again") };
+-    else h[n++] = (struct hint) { "PLAY", T("Prints") };
++    else h[n++] = (struct hint) { FOS_KEY_PLAY, T("Prints") };
+     h[n++] = (struct hint) { "MENU", T("Back") };
+     ui_bg_restore(0, HINTS_Y, FOS_W, FOS_H - HINTS_Y);
+     ui_hints(h, n);
+@@ -845,7 +845,13 @@
+     struct fos_print p;
+     if (!img) return;
+     memset(img, 255, IMG_W * IMG_H);
++#ifdef MF_SX200                         /* no memory for all of it beside the darkroom's: two rows at a time */
++    uint8_t *two = fos_port_alloc(2 * FOS_PRINT_W);
++    void *f = two ? fos_print_open(path, &p) : 0;
++    if (!f) { fos_port_free(two); return; }
++#else
+     if (!fos_print_load(path, &p)) return;
++#endif
+     uint8_t lum[FOS_PRINT_COLOURS + 1];
+     lum[0] = 0;
+     for (int i = 0; i < FOS_PRINT_COLOURS; i++)
+@@ -853,18 +859,29 @@
+     for (int y = 0; y < IMG_H; y++)
+     {
+         int sy = fos_clamp((2 * y + 1) * FOS_PRINT_H / (2 * IMG_H), 0, FOS_PRINT_H - 2);
++#ifdef MF_SX200
++        const uint8_t *px = two;
++        if (fos_port_seek(f, FOS_BMP_PIXELS + sy * FOS_PRINT_W) < 0 || fos_port_read(f, two, 2 * FOS_PRINT_W) != 2 * FOS_PRINT_W) break;
++#else
++        const uint8_t *px = p.px + sy * FOS_PRINT_W;
++#endif
+         for (int x = 0; x < IMG_W; x++)
+         {
+             int sx = fos_clamp((2 * x + 1) * FOS_PRINT_W / (2 * IMG_W), 0, FOS_PRINT_W - 2);
+             /* the borders of a portrait frame stay white paper */
+             if (sx < p.x0 || sx >= p.x0 + p.w) continue;
+-            const uint8_t *s = p.px + sy * FOS_PRINT_W + sx;
++            const uint8_t *s = px + sx;
+             int k0 = s[0], k1 = s[1], k2 = s[FOS_PRINT_W], k3 = s[FOS_PRINT_W + 1];
+             img[y * IMG_W + x] = (uint8_t) ((lum[k0 > 240 ? 0 : k0] + lum[k1 > 240 ? 0 : k1] + lum[k2 > 240 ? 0 : k2]
+                                              + lum[k3 > 240 ? 0 : k3]) >> 2);
+         }
+     }
++#ifdef MF_SX200
++    fos_port_close(f);
++    fos_port_free(two);
++#else
+     fos_print_free(&p);
++#endif
+ }
+ 
+ /* a finished frame's thumbnail to the front of the row; a portrait frame's
 diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
 --- a/filmos/fos_dev.c	2026-12-25 23:26:16
-+++ b/filmos/fos_dev.c	2026-12-25 23:36:03
++++ b/filmos/fos_dev.c	2026-12-26 00:22:02
 @@ -348,6 +348,10 @@
  #define BIG_BANDS   64                  /* a big print's sums are kept in pieces of a megabyte */
  #define BIG_ROWS    16                  /* its rows finished at a time: a row of JPEG blocks */
@@ -47,14 +106,13 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
  struct huff
  {
      /* a code and its difference bits together, when they fit in
-@@ -416,7 +420,11 @@
-     void *warp_mem;
+@@ -417,6 +421,10 @@
      struct big *lb;                     /* the bigger print, from a second reading of the RAW, */
      int scan_at;                        /* which starts here in the file */
+ #endif
 +#ifdef FOS_CR3
 +    struct fos_cr3 *cr3;                /* the RAW, a row at a time (fos_cr3.h) */
 +    const uint16_t *cr3_row;
- #endif
 +#endif
      int64_t black_sum;
      long black_n;
@@ -69,7 +127,19 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
  #ifdef FOS_LOWMEM
      /* one line of the print is summed at a time: the rows must come in order, top to bottom */
      if (d->slices[0]) return fail(d, "this RAW's layout needs more memory");
-@@ -1380,6 +1390,32 @@
+@@ -1109,7 +1119,11 @@
+     /* The sums in pieces of a megabyte at most: Magic Lantern gives those
+      * straight from the camera's picture memory, where for a bigger block
+      * it first takes all of that memory to see what is there. */
++#ifdef MF_P510                          /* a computer: prints as big as the photograph */
++    int per = (16 << 20) / (bw * 6);
++#else
+     int per = ((1 << 20) - 64) / (bw * 6);                  /* rows in a piece */
++#endif
+     if (per < 1) per = 1;
+     int nb = (bh + per - 1) / per;
+     if (nb > BIG_BANDS) return 0;
+@@ -1380,6 +1394,32 @@
  
  /* the next count samples of the lossless JPEG into out[0..count-1];
   * out[-clrs..-1] hold the ones before */
@@ -80,7 +150,7 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
 +    const char *why;
 +    d->cr3 = fos_cr3_open(d->cr2, &i, &why);
 +    if (!d->cr3) return fail(d, why);
-+    d->white = WHITE_LEVEL; d->xyz = XYZ_CAM;
++    d->white = i.white ? i.white : WHITE_LEVEL; d->xyz = i.xyz ? i.xyz : XYZ_CAM;
 +    d->orient = i.orient >= 1 && i.orient <= 8 ? i.orient : 1;
 +    d->wide = d->sensor_w = i.raw_w; d->high = i.raw_h; d->clrs = 1; d->bits = i.bits;
 +    d->crop_l = i.crop_l; d->crop_t = i.crop_t; d->crop_w = i.crop_w; d->crop_h = i.crop_h;
@@ -102,7 +172,7 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
  static __attribute__((noinline)) void unpack(struct fos_dev *d, uint16_t *out, int count)
  {
      const int clrs = d->clrs, wide = d->wide;
-@@ -1441,6 +1477,7 @@
+@@ -1441,6 +1481,7 @@
      }
      d->comp = comp; d->jcol = jcol;
  }
@@ -110,7 +180,7 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
  
  /* a raw row's samples v..vend-1 into its print pixels: segment by segment
   * (next: where the next starts, at[] the sample of a column; off: where
-@@ -1802,6 +1839,7 @@
+@@ -1802,6 +1843,7 @@
          if (k > UNPACK) k = UNPACK;
          if (k > d->total - d->done) k = (int) (d->total - d->done);
          unpack(d, s, k);
@@ -118,7 +188,7 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
          if (d->hw_bpp) hw_check(d, s, k);
          scatter(d, s, k);
          /* the last of each component, for the next ones' prediction */
-@@ -2259,6 +2297,9 @@
+@@ -2259,6 +2301,9 @@
      plate_drop();
      if (!d) return;
      if (d->hw_bpp) hwdec->release();
@@ -128,7 +198,7 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
      if (d->f) fos_port_close(d->f);
      fos_port_free(d->buf); fos_port_free(d->rowoff); fos_port_free(d->seg_of);
      fos_port_free(d->seg_x0); fos_port_free(d->seg_off); fos_port_free(d->seg_desc); fos_port_free(d->desc_off); fos_port_free(d->seg_piece);
-@@ -3774,6 +3815,11 @@
+@@ -3774,6 +3819,11 @@
              case ST_OPEN:
                  for (int k = 1; k < NMAX; k++) recip[k] = 65536 / k;
                  if (!tables_ready()) return fail_mem(d, (int) sizeof(*tab));
@@ -140,7 +210,7 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
                  d->f = fos_port_open(d->cr2, 0);
                  if (!d->f) return fail(d, /* i18n: xs */ N_("can't open the RAW file"));
                  d->file_at = -1;
-@@ -3808,9 +3854,13 @@
+@@ -3808,9 +3858,13 @@
                      return fail(d, /* i18n: xs */ N_("no colour table for this film on the card"));
                  }
                  decode(d, 1 << 14);
@@ -154,7 +224,7 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
                      fos_port_close(d->f);
                      d->f = 0;
                      fos_port_free(d->buf); d->buf = 0;
-@@ -3931,6 +3981,7 @@
+@@ -3931,6 +3985,7 @@
  #ifdef FOS_LOWMEM
                  if (d->row < 0) { if (!big_begin(d)) return -1; d->row = 0; break; }
                  big_rows(d, 1 << 14);
@@ -162,14 +232,43 @@ diff -ruN a/filmos/fos_dev.c b/filmos/fos_dev.c
                  if (d->row >= d->lb->h)
  #else
                  if (d->row < 0) { big_begin(d); d->row = 0; break; }
+diff -ruN a/filmos/fos_dev.h b/filmos/fos_dev.h
+--- a/filmos/fos_dev.h	2026-12-25 23:26:16
++++ b/filmos/fos_dev.h	2026-12-26 00:22:02
+@@ -120,6 +120,7 @@
+  * OS's task, each done with it before it returns), so the boot memory holds
+  * it once and not three times */
+ extern uint8_t fos_bmp_head[FOS_BMP_PIXELS];
++void *fos_print_open(const char *path, struct fos_print *p);
+ int  fos_print_load(const char *path, struct fos_print *p);     /* allocates p->px; 0 on failure */
+ void fos_print_free(struct fos_print *p);
+ int  fos_print_thumb(const char *path, uint8_t *thumb);         /* FOS_THUMB_W x FOS_THUMB_H RGB */
+diff -ruN a/filmos/fos_film.c b/filmos/fos_film.c
+--- a/filmos/fos_film.c	2026-12-25 23:26:16
++++ b/filmos/fos_film.c	2026-12-26 00:22:02
+@@ -707,7 +707,11 @@
+     struct fos_can *c = fos_port_alloc(sizeof(struct fos_can));
+     if (!c) return 0;
+     memset(c, 0, sizeof(*c));
++#ifdef MF_SX200                         /* 4 MB for everything: the darkroom's, while it does not work */
++    c->tex = fos_port_spare(TW * TH * sizeof(uint16_t));
++#else
+     c->tex = fos_port_alloc(TW * TH * sizeof(uint16_t));
++#endif
+     if (!c->tex) { fos_port_free(c); return 0; }
+     c->film = fos_clamp(film, 0, fos_nfilms - 1);
+     c->exposures = exposures;
 diff -ruN a/filmos/fos_gfx.h b/filmos/fos_gfx.h
 --- a/filmos/fos_gfx.h	2026-12-25 23:26:16
-+++ b/filmos/fos_gfx.h	2026-12-25 23:36:03
-@@ -130,7 +130,11 @@
++++ b/filmos/fos_gfx.h	2026-12-26 00:22:02
+@@ -130,7 +130,14 @@
   * is DISP, and the trash button is Av (it erases in Canon's playback) */
  #if defined(FOS_POWERSHOT)
  /* the PowerShot G7 X Mark II: INFO is its RING FUNC. button, and Wi-Fi opens M-Film and home */
-+#ifdef FOS_CR3                          /* the SX70 HS has an INFO button */
++#if defined(MF_SX200)                   /* no PLAY button that CHDK can see: the zoom lever */
++#define FOS_KEY_INFO  "DISP"
++#define FOS_KEY_PLAY  "ZOOM"
++#elif defined(FOS_CR3)                  /* the SX70 HS has an INFO button */
 +#define FOS_KEY_INFO  "INFO"
 +#else
  #define FOS_KEY_INFO  "RING"
@@ -177,9 +276,44 @@ diff -ruN a/filmos/fos_gfx.h b/filmos/fos_gfx.h
  #define FOS_KEY_TRASH "WI-FI"
  #define FOS_STAR_HOLD 1
  #elif defined(CONFIG_1100D) || defined(FOS_KEY_DISP)
+@@ -139,6 +146,9 @@
+ #else
+ #define FOS_KEY_INFO  "INFO"
+ #define FOS_KEY_TRASH "TRASH"
++#endif
++#ifndef FOS_KEY_PLAY
++#define FOS_KEY_PLAY  "PLAY"
+ #endif
+ /* The EOS M and M2 have no trash button. Magic Lantern makes its TRASH of DOWN held half a second,
+  * but only on Canon's shooting screen (that is what opens home there); with the film OS up DOWN is
+diff -ruN a/filmos/fos_jpeg.c b/filmos/fos_jpeg.c
+--- a/filmos/fos_jpeg.c	2026-12-25 23:26:16
++++ b/filmos/fos_jpeg.c	2026-12-26 00:22:02
+@@ -7,6 +7,12 @@
+ #include "fos.h"
+ #include <string.h>
+ 
++#ifdef MF_P510
++#define MAKER "NIKON"
++#else
++#define MAKER "Canon"
++#endif
++
+ /* ---------------------------------------------------------------- tables */
+ 
+ static const uint8_t zigzag[64] =
+@@ -239,7 +245,7 @@
+     }
+     struct { int tag, type; const char *s; } ifd0[] =
+     {
+-        { 0x010E, 2, m->desc }, { 0x010F, 2, "Canon" }, { 0x0110, 2, fos_port_model() },
++        { 0x010E, 2, m->desc }, { 0x010F, 2, MAKER }, { 0x0110, 2, fos_port_model() },
+         { 0x0131, 2, "M-FILM darkroom" }, { 0x0132, 2, date },
+     };
+ #ifdef FOS_POWERSHOT
 diff -ruN a/filmos/fos_lab.c b/filmos/fos_lab.c
 --- a/filmos/fos_lab.c	2026-12-25 23:26:16
-+++ b/filmos/fos_lab.c	2026-12-25 23:36:03
++++ b/filmos/fos_lab.c	2026-12-26 00:22:02
 @@ -756,7 +756,7 @@
          /* shot with Image quality set to a JPEG one: Canon's .JPG of the
           * same name is there instead, and the darkroom can say so */
@@ -200,7 +334,16 @@ diff -ruN a/filmos/fos_lab.c b/filmos/fos_lab.c
       * names, as the camera would have named it: _MG_0012.CR2 in Adobe RGB,
 diff -ruN a/filmos/fos_pages.c b/filmos/fos_pages.c
 --- a/filmos/fos_pages.c	2026-12-25 23:26:16
-+++ b/filmos/fos_pages.c	2026-12-25 23:36:04
++++ b/filmos/fos_pages.c	2026-12-26 00:22:02
+@@ -150,7 +150,7 @@
+     ui_bg_plain();
+     ui_to_bg(1);
+     ui_status_bar(T("HOME"));
+-    struct hint h[] = { { "^v", T("Select") }, { "SET", T("Open") }, { FOS_KEY_INFO, T("Settings") }, { "PLAY", T("Prints") }, { "MENU", T("Camera") } };
++    struct hint h[] = { { "^v", T("Select") }, { "SET", T("Open") }, { FOS_KEY_INFO, T("Settings") }, { FOS_KEY_PLAY, T("Prints") }, { "MENU", T("Camera") } };
+     ui_hints(h, 5);
+     film_card();
+     ui_to_bg(0);
 @@ -1655,7 +1655,7 @@
          snprintf(b, sizeof(b), "%d", ui_roll.recent[i].no);
          fos_text_r(cv, &fos_font_mdb, x + 30, y, b, i == 0 ? C_TEXT : C_TEXT2, OPAQUE, 0);
@@ -210,4 +353,136 @@ diff -ruN a/filmos/fos_pages.c b/filmos/fos_pages.c
          fos_text(cv, &fos_font_md, x + 140, y, b, C_TEXT3, OPAQUE, 0);
      }
  
-Binary files a/filmos/tools/__pycache__/catalog.cpython-313.pyc and b/filmos/tools/__pycache__/catalog.cpython-313.pyc differ
+diff -ruN a/filmos/fos_print.c b/filmos/fos_print.c
+--- a/filmos/fos_print.c	2026-12-25 23:26:16
++++ b/filmos/fos_print.c	2026-12-26 00:22:02
+@@ -71,7 +71,8 @@
+     return ok;
+ }
+ 
+-int fos_print_load(const char *path, struct fos_print *p)
++/* the print but for its pixels; the file is left where they start. 0: not a print */
++void *fos_print_open(const char *path, struct fos_print *p)
+ {
+     memset(p, 0, sizeof(*p));
+     void *f = fos_port_open(path, 0);
+@@ -93,10 +94,19 @@
+             const uint8_t *q = h + FOS_BMP_PAL + 4 * (i + 1);
+             p->pal[i][0] = q[2]; p->pal[i][1] = q[1]; p->pal[i][2] = q[0];
+         }
+-        /* (spare: every page lets its print go when it is left, before the darkroom wants that memory) */
+-        p->px = fos_port_spare(FOS_PRINT_W * FOS_PRINT_H);
+-        ok = p->px && fos_port_read(f, p->px, FOS_PRINT_W * FOS_PRINT_H) == FOS_PRINT_W * FOS_PRINT_H;
++        return f;
+     }
++    fos_port_close(f);
++    return 0;
++}
++
++int fos_print_load(const char *path, struct fos_print *p)
++{
++    void *f = fos_print_open(path, p);
++    if (!f) return 0;
++    /* (spare: every page lets its print go when it is left, before the darkroom wants that memory) */
++    p->px = fos_port_spare(FOS_PRINT_W * FOS_PRINT_H);
++    int ok = p->px && fos_port_read(f, p->px, FOS_PRINT_W * FOS_PRINT_H) == FOS_PRINT_W * FOS_PRINT_H;
+     fos_port_close(f);
+     if (!ok) fos_print_free(p);
+     return ok;
+diff -ruN a/filmos/fos_shelf.c b/filmos/fos_shelf.c
+--- a/filmos/fos_shelf.c	2026-12-25 23:26:16
++++ b/filmos/fos_shelf.c	2026-12-26 00:22:02
+@@ -26,6 +26,12 @@
+ #endif
+ #include <string.h>
+ 
++#ifdef MF_SX200
++#define SAMPLE_KEYS T("SET LOAD   ZOOM BACK")
++#else
++#define SAMPLE_KEYS T("SET LOAD   PLAY BACK")
++#endif
++
+ /* In the Touchable look (fos_touch.h) the letters are larger, and buttons are along the bottom */
+ #ifdef FOS_POWERSHOT
+ #define BY_LOOK(touchable, classic) (ui_eos() ? (classic) : (touchable))
+@@ -902,7 +908,7 @@
+         int x = 20 + ui_photo_text(&fos_font_xs, 20, y + 28, T("SAMPLE"), 1, 0);
+         snprintf(b, sizeof(b), "%s %s " T_DOT " ISO %d " T_DOT " %s", f->brand, f->name, f->box_iso, f->process);
+         ui_photo_text(&fos_font_sm, x + 14, y + 28, b, 0, 0);
+-        ui_photo_text(&fos_font_xs, FOS_W - 20, y + 28, T("SET LOAD   PLAY BACK"), 0, 2);
++        ui_photo_text(&fos_font_xs, FOS_W - 20, y + 28, SAMPLE_KEYS, 0, 2);
+ #ifdef FOS_POWERSHOT
+         ui_spot(FOS_W - 220, y - 30, 120, SM_INFO_H + 30, FK_SET);
+         ui_spot(FOS_W - 100, y - 30, 100, SM_INFO_H + 30, FK_MENU);
+@@ -1492,7 +1498,7 @@
+     struct hint h[] = { { "<>", T("Film") }, { "^v", T("Shelf") }, { FOS_KEY_INFO, T("Exposures") },
+                         { "SET", roll_in_progress() ? (ui_realistic() ? T("Rewind & load") : T("Finish & load")) : T("Load") },
+                         { fos_star_hold ? "_v" : FOS_KEY_TRASH, T("Star") }, { "MENU", T("Back") } };
+-    if (has_samples) h[5] = (struct hint) { "PLAY", T("Sample") };
++    if (has_samples) h[5] = (struct hint) { FOS_KEY_PLAY, T("Sample") };
+     if (alpha >= OPAQUE) ui_hints(h, 6);
+     /* the shelves, this one lit; the starred films' and the last loaded only once there are some */
+     const struct fos_font *tf = &fos_font_xs;
+diff -ruN a/filmos/fos_ui.c b/filmos/fos_ui.c
+--- a/filmos/fos_ui.c	2026-12-25 23:26:16
++++ b/filmos/fos_ui.c	2026-12-26 00:22:02
+@@ -118,6 +118,9 @@
+ {
+     y0 = fos_clamp(y0, 0, FOS_H);
+     y1 = fos_clamp(y1, y0, FOS_H);
++#ifdef FOS_ROW_PAIRS                    /* two rows make one of the screen */
++    y0 &= ~1; y1 = (y1 + 1) & ~1;
++#endif
+     if (cv_on_screen && cv && y1 > y0)
+     {
+         fos_port_present(cv->px + y0 * FOS_W, FOS_W, y0, y1);
+@@ -322,7 +325,7 @@
+ /* a key's name with what it does, from x to x1 on the line base, can be touched as well */
+ void ui_key_spot(int x, int x1, int base, const char *key)
+ {
+-    int k = !strcmp(key, "SET") ? FK_SET : !strcmp(key, "MENU") ? FK_MENU : !strcmp(key, "PLAY") ? FK_PLAY : !strcmp(key, FOS_KEY_INFO) ? FK_INFO
++    int k = !strcmp(key, "SET") ? FK_SET : !strcmp(key, "MENU") ? FK_MENU : !strcmp(key, FOS_KEY_PLAY) ? FK_PLAY : !strcmp(key, FOS_KEY_INFO) ? FK_INFO
+           : !strcmp(key, "<") ? FK_LEFT : !strcmp(key, ">") ? FK_RIGHT : key[0] == '_' ? KEY_STAR : 0;
+     if (k) ui_spot(x - 10, base - 31, x1 - x, 64, k);
+ }
+@@ -1247,6 +1250,9 @@
+             t_present = fos_port_ms();
+             if (dmg_y1 > dmg_y0)
+             {
++#ifdef FOS_ROW_PAIRS
++                dmg_y0 &= ~1; dmg_y1 = (dmg_y1 + 1) & ~1;
++#endif
+                 fos_port_present(cv->px + dmg_y0 * FOS_W, FOS_W, dmg_y0, dmg_y1);
+                 if (dmg_y0 == 0 && dmg_y1 == FOS_H) cv_on_screen = 1;
+                 if (!opened) { opened = 1; stat.open_ms = fos_port_ms() - t_open; }
+diff -ruN a/filmos/web/web.c b/filmos/web/web.c
+--- a/filmos/web/web.c	2026-12-25 23:26:16
++++ b/filmos/web/web.c	2026-12-26 00:22:02
+@@ -19,8 +19,14 @@
+ #include "../fos_ui.h"
+ #include "../fos_dev.h"
+ 
++#ifdef __EMSCRIPTEN__                    /* cameras/nikon-p510/filmos: the page's functions are a JS library there */
++#include <emscripten.h>
++#define IMPORT(name) extern
++#define EXPORT(name) EMSCRIPTEN_KEEPALIVE
++#else
+ #define IMPORT(name) __attribute__((import_module("web"), import_name(name)))
+ #define EXPORT(name) __attribute__((export_name(name)))
++#endif
+ 
+ IMPORT("sleep")   void web_sleep(int ms, int presented);   /* asynchronous: Asyncify unwinds here */
+ IMPORT("now")     int  web_now();
+@@ -262,7 +268,12 @@
+     char when[20], aperture[8], line[112];
+     web_clock(when, sizeof(when), 1);
+     fos_format_fstop(aperture, sizeof(aperture), settings[FS_FSTOP]);
++#ifdef MF_P510                          /* photographs taken before: no aperture to note */
++    aperture[0] = 0;
++    snprintf(line, sizeof(line), "%d  IMG_%04d.CR2  %s:00\n", roll.shot, file_no, when);
++#else
+     snprintf(line, sizeof(line), "%d  IMG_%04d.CR2  %s:00  f/%s\n", roll.shot, file_no, when, aperture);
++#endif
+     log_append(line);
+ 
+     memmove(&roll.recent[1], &roll.recent[0], sizeof(roll.recent[0]) * (FOS_RECENT - 1));

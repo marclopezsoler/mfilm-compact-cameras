@@ -17,9 +17,11 @@
 #endif
 #define LOG_PATH "A/MFILM/MFILM.LOG"
 
+#ifndef MF_SX200
 /* the film OS asks for it, and Magic Lantern has powf only (built with -fno-builtin-powf, or this calls itself) */
 extern float powf(float x, float y);
 float exp2f(float x) { return powf(2.0f, x); }
+#endif
 
 /* ---- the log ---- */
 
@@ -102,12 +104,15 @@ int mf_must_leave(void) {
 
 /* ---- the camera ---- */
 
+#ifndef MF_SX200                        /* CHDK has these */
 unsigned long get_batt_perc(void) { return sx_battery(); }
+long get_exposure_counter(void) { return 0; }       /* not read: mf_rolls_sync looks at the card */
+#endif
 int mf_av96(void) { return 0; }                     /* not read from this camera yet */
-long get_exposure_counter(void) { return 0; }       /* nor this: mf_rolls_sync reads the card */
 void mf_after_canon_menu(void) { want_menu = 1; }
 void mf_after_apply(void) {}
 
+#ifndef MF_SX200                        /* that one's: chdk/filmos/cf_screen.c */
 /* ---- the screen: 720 x 480 palette indices into Magic Lantern's 32-bit layer ---- */
 
 unsigned char *mf_shadow;
@@ -211,13 +216,16 @@ void mf_screen_dim(int on) {
     else fos_port_palette();
 }
 
+#endif /* MF_SX200 */
+
 /* ---- the task ---- */
 
 static int start(void) {
     int size;
     mf_card_init();
-    mf_log("START M-Film %s, core %s, SX70 HS", fos_port_version(), MF_GIT_HASH);
+    mf_log("START M-Film %s, core %s, %s", fos_port_version(), MF_GIT_HASH, fos_port_model());
     mf_settings_load();
+    mf_lab_init();
     if (!mf_screen_init()) return 0;
     fos_ui_init();
     uint8_t *p = mf_read_whole("A/MFILM/DATA/" FOS_FONT_FILE, &size);
@@ -232,6 +240,27 @@ static int start(void) {
     mf_rolls_init();
     return 1;
 }
+
+#ifdef MF_SX200
+/* CHDK's module: started when it is opened, and gone from memory when this returns */
+int sx_run(void) {
+    if (!start()) return 0;
+    k_ready = k_open = 1;
+    mf_screen_clear();
+    mf_rolls_sync();
+    mf_mem_log("at the start");
+    last_key = (int)get_tick_count();
+    fos_ui_run(fos_port_get(FS_BOOTANIM) ? FOS_OPEN_BOOT : FOS_OPEN_HOME);
+    k_ready = k_open = 0;
+    mf_busy = 0;
+    mf_screen_clear();
+    mf_settings_save();
+    mf_stat_log();
+    mf_log("CLOSED");
+    return 1;
+}
+void sx_leave(void) { k_open = 0; }
+#endif
 
 void sx_task(void) {
     static int booted;

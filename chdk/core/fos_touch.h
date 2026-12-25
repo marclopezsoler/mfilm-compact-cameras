@@ -23,7 +23,8 @@
 enum { LOOK_FIRST, LOOK_TOUCHABLE, LOOK_DIAL, LOOK_CLASSIC, LOOK_LITE, LOOKS };
 /* mf_port.c: the kind of camera says which looks there are, in the order they are offered; the first is the
  * one it starts with */
-enum { CAMERA_TOUCH, CAMERA_LOW_RAM, CAMERA_KEYS };     /* KEYS: no touch screen, memory enough (SX70 HS) */
+enum { CAMERA_TOUCH, CAMERA_LOW_RAM, CAMERA_KEYS, CAMERA_PALETTE };     /* KEYS: no touch screen, memory enough (SX70 HS);
+                                                         * PALETTE: 256 colours and no more on the screen (SX200 IS) */
 int  fos_port_kind(void);
 int  ui_look_at(int k);                                 /* the k-th look, 0 after the last */
 int  ui_look(void);                                     /* the one set */

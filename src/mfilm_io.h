@@ -8,7 +8,7 @@
 int mf_write_file(const char *path, const void *data, size_t len);
 #else
 /* open / write / close / stat on the camera (CHDK) and on a PC. */
-#if defined(MF_TARGET_CHDK) || defined(MF_SX70)   /* the SX70 HS: ml/filmos/shim */
+#if defined(MF_TARGET_CHDK) || defined(MF_SX70) || defined(MF_SX200)   /* ml/filmos/shim, on a PC for the SX200 */
 /* CHDK include/std/stdlib.h declares open/write/close/stat, the O_* values and struct stat. */
 #include <stdlib.h>
 #include <string.h>
@@ -55,14 +55,14 @@ static inline int mf_write_file(const char *path, const void *data, size_t len) 
     if (fd < 0) return 0;
     const char *p = (const char *)data;
     size_t off = 0;
-#if defined(MF_TARGET_CHDK) || defined(MF_SX70)   /* the SX70 HS: ml/filmos/shim */
+#if defined(MF_TARGET_CHDK) || defined(MF_SX70) || defined(MF_SX200)   /* ml/filmos/shim, on a PC for the SX200 */
     /* Through uncached memory, as CHDK writes its own files with write() (core/conf.c) */
     char *bounce = (char *)umalloc((long)MF_WRITE_STEP);
 #endif
     while (off < len) {
         size_t step = len - off > MF_WRITE_STEP ? MF_WRITE_STEP : len - off;
         const char *from = p + off;
-#if defined(MF_TARGET_CHDK) || defined(MF_SX70)   /* the SX70 HS: ml/filmos/shim */
+#if defined(MF_TARGET_CHDK) || defined(MF_SX70) || defined(MF_SX200)   /* ml/filmos/shim, on a PC for the SX200 */
         if (bounce) {
             memcpy(bounce, from, (long)step);
             from = bounce;
@@ -72,7 +72,7 @@ static inline int mf_write_file(const char *path, const void *data, size_t len) 
         if (n <= 0) break;
         off += (size_t)n;
     }
-#if defined(MF_TARGET_CHDK) || defined(MF_SX70)   /* the SX70 HS: ml/filmos/shim */
+#if defined(MF_TARGET_CHDK) || defined(MF_SX70) || defined(MF_SX200)   /* ml/filmos/shim, on a PC for the SX200 */
     if (bounce) ufree(bounce);
 #endif
     return (MF_CLOSE(fd) == 0) & (off == len);

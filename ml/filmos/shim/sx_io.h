@@ -72,4 +72,14 @@ void sx_msleep(int ms);
 long get_exposure_counter(void);
 
 long strtol(const char *s, char **end, int base);
+#ifdef MF_SX200                         /* tests/filmos_sx200_sim.c: CHDK's own names */
+typedef struct {
+    int start_address, end_address, total_size, allocated_size, allocated_peak, allocated_count, free_size,
+        free_block_max_size, free_block_count;
+} cam_meminfo;
+void GetMemInfo(cam_meminfo *);
+int GetExMemInfo(cam_meminfo *);
+void GetCombinedMemInfo(cam_meminfo *);
+unsigned long get_batt_perc(void);
+#endif
 #endif

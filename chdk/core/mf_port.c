@@ -93,7 +93,11 @@ void mf_lab_init(void) {
     cam_meminfo ex;
     lab_mem = malloc(LAB_BYTES);
     if (lab_mem) lab = suba_init(lab_mem, LAB_BYTES, 8, "mf_lab");
+#ifndef MF_SX200
     if (GetExMemInfo(&ex) && ex.free_block_max_size >= MF_SHARP_BYTES + THE_REST) mf_sharp_home = malloc(MF_SHARP_BYTES);
+#else
+    (void)ex;
+#endif
 }
 
 static int lab_used(void) {
@@ -114,6 +118,10 @@ void mf_mem_log(const char *when) {
 /* malloc looks in ARAM, then EXMEM, then Canon's own memory, of which a big piece is not even tried. */
 static void *get(int size) {
     cam_meminfo canon, ex;
+#ifdef MF_SX200                         /* a camera with little of its own: CHDK's memory only */
+    if (GetExMemInfo(&ex) && ex.free_block_max_size >= size + 64) return malloc(size);
+    return NULL;
+#endif
     GetMemInfo(&canon);
     void *p = canon.free_size - size >= CANON_KEEPS || (GetExMemInfo(&ex) && ex.free_block_max_size >= size + 32) ? malloc(size) : NULL;
     if (p) {
@@ -410,7 +418,7 @@ int fos_port_get(int s) {
         case FS_CAM_LANG:
             return -1;
         case FS_CAF: return 0;
-#ifdef MF_SX70
+#if defined(MF_SX70) || defined(MF_SX200)
         case FS_SHARP: case FS_ISO_LOCK: return -1;
 #else
         case FS_SHARP: return mf_screen_is_sharp();
@@ -487,6 +495,9 @@ const char *fos_port_version() { return MF_VERSION_CORE; }
 #ifdef MF_SX70
 const char *fos_port_lens_name() { return "3.8-247 mm f/3.4-6.5"; }
 const char *fos_port_model() { return "Canon PowerShot SX70 HS"; }
+#elif defined(MF_SX200)
+const char *fos_port_lens_name() { return "5.0-60.0 mm f/3.4-5.3"; }
+const char *fos_port_model() { return "Canon PowerShot SX200 IS"; }
 #else
 const char *fos_port_lens_name() { return "8.8-36.8 mm f/1.8-2.8"; }
 const char *fos_port_model() { return "Canon PowerShot G7 X Mark II"; }

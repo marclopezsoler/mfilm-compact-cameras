@@ -5,6 +5,10 @@
 #include "fos_spr.h"
 #include <string.h>
 
+#ifndef FOS_KEY_PLAY                    /* only ml/filmos/filmos-sx70.patch has it */
+#define FOS_KEY_PLAY "PLAY"
+#endif
+
 /* ---------------------------------------------------------------- the looks */
 
 int ui_look_at(int k)
@@ -14,6 +18,7 @@ int ui_look_at(int k)
         [CAMERA_TOUCH]   = { LOOK_TOUCHABLE, LOOK_CLASSIC, LOOK_DIAL, LOOK_LITE },
         [CAMERA_LOW_RAM] = { LOOK_LITE, LOOK_CLASSIC, LOOK_DIAL },
         [CAMERA_KEYS]    = { LOOK_CLASSIC, LOOK_LITE, LOOK_DIAL },
+        [CAMERA_PALETTE] = { LOOK_CLASSIC, LOOK_DIAL },
     };
     return k >= 0 && k < LOOKS ? order[fos_port_kind()][k] : 0;
 }
@@ -314,7 +319,7 @@ const char *ui_key_name(int key)
         case FK_SET:   return "SET";
         case FK_INFO:  return FOS_KEY_INFO;
         case FK_MENU:  return "MENU";
-        case FK_PLAY:  return "PLAY";
+        case FK_PLAY:  return FOS_KEY_PLAY;
         case FK_HOME:  return FOS_KEY_TRASH;
         case KEY_STAR: return T("HOLD");
     }
